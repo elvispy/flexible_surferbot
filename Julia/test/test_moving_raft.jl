@@ -365,6 +365,11 @@ end
     s_lo = Surferbot.solve_steady(mk(3.0) |> p -> Surferbot.MovingRaftParams(; (k => getfield(p, k) for k in fieldnames(typeof(p)))..., U = 0.02))
     @test s_lo.R_wave == 0
     @test abs(s_lo.F_s + s_lo.W) < 0.05 * s3.R_wave
+    # two independent routes to the wave resistance agree: the pressure integral on the raft (contact-line
+    # sensitive) and the radiated wave power (far field); measured ratio 1.01 at n = 121, 1.04 at n = 161
+    s121 = Surferbot.solve_steady(_P(U = U, n = 121, Nz = 24, ell = 3.0, lambda = 0.052, Cv = 1e-4))
+    @test -(s121.F_s_pressure + s121.W) ≈ s121.R_wave rtol = 6e-2
+
     # independent check of the closure: absorbing layers on the surface rows instead of the product condition
     # (the layers leave the near field, the wave amplitudes and the resistance unchanged)
     pa = mk(5.0)

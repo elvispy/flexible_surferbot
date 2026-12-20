@@ -95,10 +95,9 @@ mean thrust converges at first order in `n` (3% between n = 61 and 161 at 0.3 `c
 0.2 `c_min`. The steady problem above `c_min` (case (ii), `c_min < |U| < sqrt(g H)`) closes each side with
 `d/dxi (d^2/dxi^2 + k^2)` for the `+-k` pair of steady waves (capillary upstream, gravity downstream). The
 far-field elevation is a single wave of the expected wavenumber, independent of the domain length to
-5%, and the force is resistive. The drag from the pressure integral on the raft does not converge in `n`
-(it grows from 1.8e-3 N at 60 raft intervals to 5.2e-3 N at 200), because the contact lines carry the
-same weak singularity as the thrust, while the radiated wave power `P/U` moves from 2.0e-3 to 3.0e-3 N
-over the same range; `SteadyResult.R_wave` is `P/U` from the far-field amplitudes, and above `c_min` `F_s + W = -R_wave`
+5%, and the force is resistive. The drag from the pressure integral on the raft and the radiated wave power `P/U` are independent routes to
+the wave resistance. With the averaged contact-node stencils they agree to 1% at 120 raft intervals and 4% at
+160 (1.05e-2 and 1.09e-2 N against 1.07e-2 and 1.13e-2 N); both still rise by about 5% between those grids. `SteadyResult.R_wave` is `P/U` from the far-field amplitudes, and above `c_min` `F_s + W = -R_wave`
 (the pressure integral stays available as `F_s_pressure`). The closure is checked independently by
 absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell = 5 L`, the raft elevation agrees to
 1.4% and the resistance to 3% with the product closure, and the resistance changes by 1% between
