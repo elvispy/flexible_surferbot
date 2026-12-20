@@ -291,7 +291,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         if steady && ix == out_edge && iz == Nz - 1
             add!(row, ph(1, 1), 1.0)       # gauge phi_s(-ell, -H) = 0 replaces one (dependent) Neumann row
         elseif steady && ix == out_edge && iz == Nz - 2
-            add!(row, iu(out_edge), 1.0)   # eta_s = 0 at the outflow end; with the Neumann rows it is a flux balance
+            add!(row, ie(out_edge), 1.0)   # eta_s = 0 at the outflow end; with the Neumann rows it is a flux balance
         elseif ix == 1
             radiation!(ix, iz, steady ? [0.0] : ksL, :left)
         elseif ix == Nx
@@ -407,11 +407,16 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         # at grid scale, so G^-1 has a real pole and the coupled system a spurious neutral mode; and
         # the truncation G + 2 nu G^2 d^2 has a zero next to the frozen pole, mirrored into the
         # wrong (growing toward the outflow) half plane. u stays the chain G phi_z (diagnostic), W = eta - u.
+        # piecewise stencils: eta has a slope jump at the contact lines, so the raft nodes (contact
+        # nodes included: the fluid there moves with the raft) use raft-only stencils and the free
+        # nodes one-sided free stencils; a stencil across a contact line puts O(U [eta_xi]) errors
+        # into the vertical velocity next to it
+        Dk1 = Df1 + Dr1; Dk2 = Df2 + Dr2
         for ix in 1:Nx
             if ix != inflow
                 steady || add!(ie(ix), ie(ix), iom + gam[ix]); add!(ie(ix), pz(ix, Nz), -1.0)
-                cs, vs = findnz(Da1[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -U * v); end
-                cs, vs = findnz(Da2[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -2nu * v); end
+                cs, vs = findnz(Dk1[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -U * v); end
+                cs, vs = findnz(Dk2[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -2nu * v); end
             else
                 add!(ie(ix), ie(ix), 1.0); add!(ie(ix), iu(ix), -1.0)   # u = eta at the inflow node
             end
@@ -782,6 +787,30 @@ end
 # ---------------------------------------------------------------- power balance
 
 """
+Quadrature weights on a nonuniform grid: composite Simpson (quadratic interpolation on each pair of
+intervals), with a trapezoid on the last interval when the number of intervals is odd. The
+integrands of the wave fluxes go like `exp(2 k z)`, for which the trapezoid rule overestimates by
+several percent when `2 k dz` is of order one at the surface.
+"""
+function _quad_weights(z)
+    N = length(z)
+    w = zeros(N)
+    k = 1
+    while k + 2 <= N
+        h1, h2 = z[k + 1] - z[k], z[k + 2] - z[k + 1]
+        s = h1 + h2
+        w[k] += s / 6 * (2 - h2 / h1)
+        w[k + 1] += s^3 / (6 * h1 * h2)
+        w[k + 2] += s / 6 * (2 - h1 / h2)
+        k += 2
+    end
+    if k < N
+        w[k] += (z[k + 1] - z[k]) / 2; w[k + 1] += (z[k + 1] - z[k]) / 2
+    end
+    return w
+end
+
+"""
     power_balance(h, p; offset = 3)
 
 Mean powers (W) of a harmonic solution `h`: `P_motor` (work of the normal loads and couples on the
@@ -805,10 +834,7 @@ function power_balance(h::MovingRaftResult, p::MovingRaftParams; offset::Int = 3
     Dphi = im * w .* phi .- U .* phix
     Deta = im * w .* eta .- U .* etax
     z = h.z
-    wz = zeros(Nz)
-    for k in 1:(Nz - 1)
-        wz[k] += (z[k + 1] - z[k]) / 2; wz[k + 1] += (z[k + 1] - z[k]) / 2
-    end
+    wz = _quad_weights(z)
     function J(ix)
         Fp = -rho * 0.5 * sum(wz .* real.(Dphi[:, ix] .* conj.(phix[:, ix])))
         Fs = -p.sigma * 0.5 * real(etax[ix] * conj(Deta[ix]))
