@@ -11,6 +11,7 @@ using QuadGK: quadgk
 # where thrust is quoted to 1%; field quantities converge faster.
 using LinearAlgebra: norm
 using Statistics: mean, std
+unwrap_phase(a) = (b = copy(a); for i in 2:length(b); b[i] -= 2pi * round((b[i] - b[i - 1]) / 2pi); end; b)
 
 const _OM = 2pi * 20
 _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0, omega = _OM,
@@ -424,4 +425,46 @@ end
     bc = Surferbot.power_balance(hc, pc; offset = 4)
     @test bc.P_motor > 0
     @test (bc.J_R - bc.J_L + bc.P_visc) / (bc.P_motor - bc.P_beam) ≈ 1 rtol = 6e-2
+
+    # A1/A9: the computed field carries the Doppler-shifted outgoing waves (phase gradient of eta on both
+    # sides equals the real part of the outgoing root) and the energy flux leaves the raft on both sides
+    for U in (0.02, -0.02, 0.069)
+        pd = _P(U = U, n = 81, Nz = 24, ell = 2.0, Cv = 1e-4)
+        hd = Surferbot.solve_harmonic(pd; keep_system = true)
+        L = pd.L
+        x = hd.xi
+        iR, iL = last(hd.raft), first(hd.raft)
+        kphase(lo, hi) = (m = findall(xx -> lo <= xx <= hi, x);
+                          mean(diff(unwrap_phase(angle.(hd.eta[m]))) ./ diff(x[m])))
+        kR = real(hd.kR[1]); kL = real(hd.kL[1])
+        @test kphase(x[iR] + 0.4L, x[iR] + 1.2L) ≈ kR rtol = 5e-2
+        @test kphase(x[iL] - 1.2L, x[iL] - 0.4L) ≈ kL rtol = 5e-2
+        bd = Surferbot.power_balance(hd, pd; offset = 4)
+        @test bd.J_R > 0 > bd.J_L
+    end
+
+    # A2/A4/A5 all terms: damped (Cv), non-uniform mass and stiffness, internal orbit with a tangential offset;
+    # the thrust identity (end terms and sources) equals the direct integral of the pressure times the slope
+    n0 = 81
+    ramp(a) = collect(a .* (1 .+ 0.2 .* range(-1, 1; length = n0)))
+    po = Surferbot.MovingRaftParams(; n = n0, Nz = 16, H = 0.02, ell = 2.0, omega = _OM, nu = 1e-6, N = :self_propelled,
+        U = 0.02, Cv = 1e-4, lambda = ramp(0.052), EI = ramp(_P().EI),
+        motor = Surferbot.Orbit(m_p = 1e-4, xi_m = 0.01, s_t = 2e-4, s_n = 3e-4, width = 0.01))
+    ho = Surferbot.solve_harmonic(po)
+    @test ho.F_T ≈ ho.F_T_direct rtol = 5e-3
+
+    # A3: the steady slope jump at the contact lines is small, so that N = sigma d cos(theta_o - theta) = sigma d
+    # to O(jump^2 / 2). The steady problem is linear in the weight, so the jump is proportional to lambda; at
+    # lambda = 0.005 kg/m the correction jump^2/2 is below 1.5e-3, and at the 0.052 kg/m of the other tests it is
+    # about 0.14, i.e. A3 holds only for lighter rafts or with the nonlinear steady problem.
+    function jump(lam)
+        ss = Surferbot.solve_steady(_P(U = 0.02, n = 121, Nz = 16, lambda = lam, motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.0)))
+        xs_, ra = ss.xi, ss.raft
+        i = last(ra)
+        (ss.eta[i + 1] - ss.eta[i]) / (xs_[i + 1] - xs_[i]) - (ss.eta[i] - ss.eta[i - 1]) / (xs_[i] - xs_[i - 1])
+    end
+    j1, j2 = jump(0.005), jump(0.01)
+    @test j2 / j1 ≈ 2 rtol = 1e-2
+    @test j1^2 / 2 < 1.5e-3
 end
+
