@@ -498,5 +498,14 @@ end
     b0, b1 = Surferbot.evaluate_balance(pe), Surferbot.evaluate_balance(pe; extrapolate = true)
     @test b1.F_T - b0.F_T ≈ Surferbot.extrapolated_thrust(pe)[1] - Surferbot.solve_harmonic(pe).F_T rtol = 1e-9
     @test b1.balance - b0.balance ≈ b1.F_T - b0.F_T rtol = 1e-9
+
+    # A4: the force on the raft equals the difference of the far-field momentum flux (U = 0); it needs no mean
+    # elevation because the Bernoulli constant cancels between the planes. Measured 0.75% at n = 81, 0.3% at 121.
+    pm = _P(U = 0.0, n = 81, Nz = 40, ell = 3.0, nu = 1e-9, Cv = 1e-4)
+    hm_ = Surferbot.solve_harmonic(pm; keep_system = true)
+    Fa = Surferbot.momentum_flux_thrust(hm_, pm; offset = 16)
+    Fb = Surferbot.momentum_flux_thrust(hm_, pm; offset = 40)
+    @test Fa ≈ hm_.F_T_pressure rtol = 2e-2
+    @test Fa ≈ Fb rtol = 1e-3                         # independent of the position of the planes
 end
 

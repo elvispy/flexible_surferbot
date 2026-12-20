@@ -835,6 +835,32 @@ function contact_angles(s::SteadyResult, p::MovingRaftParams)
     return (atan(out_L) - atan(in_L), atan(in_R) - atan(out_R))
 end
 
+"""
+    momentum_flux_thrust(h, p; offset = 3)
+
+Mean horizontal force on the raft (pressure and contact-line tension, without the motor load) from the
+momentum flux through two planes `offset` nodes outside the contact lines, for `U = 0`:
+`F = d (S_a - S_b)` with `S = int (p + rho u^2) dz - sigma cos(theta)` per unit width. The Bernoulli
+constant cancels between the planes, so no mean elevation is needed. It equals `h.F_T_pressure`
+(assumption A4: the force on the raft is consistent with the far-field momentum flux).
+"""
+function momentum_flux_thrust(h::MovingRaftResult, p::MovingRaftParams; offset::Int = 3)
+    sys = h.system
+    sys === nothing && error("solve_harmonic(...; keep_system = true) is required")
+    p.U == 0 || error("momentum_flux_thrust is implemented for U = 0 (the mean flow phi_2 enters otherwise)")
+    D1 = _D(h.xi, 1, p.ooa)
+    phix = (D1 * h.phi')'
+    etax = D1 * h.eta
+    wz = _quad_weights(h.z)
+    w, rho, g, sg = p.omega, p.rho, p.g, p.sigma
+    function S(ix)
+        bulk = 0.25 * rho * sum(wz .* (abs2.(phix[:, ix]) .- abs2.(h.phi_z[:, ix])))
+        surf = -rho * 0.5 * real(h.eta[ix] * conj(im * w * h.phi[end, ix])) - 0.25 * rho * g * abs2(h.eta[ix])
+        return bulk + surf + 0.25 * sg * abs2(etax[ix])
+    end
+    return p.d * (S(sys.iL - offset) - S(sys.iR + offset))
+end
+
 # ---------------------------------------------------------------- full model
 
 """
