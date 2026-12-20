@@ -85,6 +85,34 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
         end
     end
 
+    @testset "minimum phase speed c_min" begin
+        for H in (0.005, 0.01, 0.02, 0.05, 0.1)
+            ks = 10 .^ range(0, 4; length = 200001)
+            brute = minimum(sqrt.((9.81 ./ ks .+ 72.2e-3 / 1000 .* ks) .* tanh.(ks .* H)))
+            nd = Surferbot.nondim(Surferbot.MovingRaftParams(H = H, omega = _OM, L = 0.05))
+            @test Surferbot._cmin(nd.g, nd.sigma, nd.H) * _OM * 0.05 ≈ brute rtol = 1e-6
+        end
+        # deep-water limit: the classical 23.1 cm/s
+        @test Surferbot._cmin(9.81 / (_OM^2 * 0.05), 72.2e-3 / (1000 * _OM^2 * 0.05^3), 50.0) * _OM * 0.05 ≈ 0.2307 rtol = 1e-3
+    end
+
+    @testset "nu -> 0: radiated flux converges, viscous loss grows with nu" begin
+        ratio(nu) = (p = _P(U = 0.02, n = 61, Nz = 30, Cv = 1e-4, nu = nu);
+                     h = Surferbot.solve_harmonic(p; keep_system = true);
+                     pb = Surferbot.power_balance(h, p; offset = 4);
+                     (pb.J_R - pb.J_L) / (pb.P_motor - pb.P_beam - 0.02 * h.F_T_pressure))
+        r5, r7, r9 = ratio(1e-5), ratio(1e-7), ratio(1e-9)
+        @test abs(r7 - r9) < 5e-3                                   # measured 1.4e-3
+        @test 0.05 < r7 - r5 < 0.2                                  # the flux deficit is the viscous loss (measured 0.12)
+    end
+
+    @testset "far-field viscous decay" begin
+        h = Surferbot.solve_harmonic(_P(ell = 4.0, n = 61, Nz = 24, nu = 1e-5))
+        js = (last(h.raft) + 10):(last(h.raft) + 60)
+        slope = (log(abs(h.eta[js[end]])) - log(abs(h.eta[js[1]]))) / (h.xi[js[end]] - h.xi[js[1]])
+        @test slope ≈ -imag(h.kR[1]) rtol = 0.1                    # measured 4.7%
+    end
+
     @testset "thrust identity against the momentum-flux integral" begin
         for U in (0.0, 0.02)
             h = Surferbot.solve_harmonic(_P(U = U))
@@ -197,7 +225,7 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
         po = mk(motor = Surferbot.Orbit(m_p = 1e-3, xi_m = 0.01, s_n = 2e-3 + 0im, s_t = 1e-3im))
         b0 = Surferbot.moving_raft_solve(po; U = 0.0)
         rs = Surferbot.moving_raft_solve(po; tol = 0.1)
-        @test -0.14 < rs.U < 0                                      # below c_min = 0.14 m/s
+        @test -0.23 < rs.U < 0                                      # below c_min = 0.23 m/s
         @test abs(rs.balance) < 0.05 * abs(b0.balance)
     end
 end
