@@ -109,8 +109,11 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
   intervals at 0.3 `c_min`). `extrapolated_thrust(p)` and `evaluate_balance(p; extrapolate = true)` report the
   two-grid Richardson value at twice the cost. The leading error comes from the slope jump at the contact lines;
   a singular-function enrichment would remove it.
-* **Mean tilt (A12).** The weight term uses the steady slope only. The change of mean tilt caused by the
-  oscillation is not computed; for a heavy raft it can be of the order of the thrust.
+* **Mean tilt (A12).** `mean_tilt(p)` solves the time-mean second-order problem at `U = 0`: the free surface
+  and the raft are forced by the Bernoulli mean `Q`, by `<R_2>` and by the mean motor reaction, and the result
+  gives the weight term `W2`. Far from the raft `eta_2` equals the set-down `-omega^2 a^2 / (4 g sinh^2 kH)`.
+  `evaluate_balance(p; mean_tilt = true)` adds `W2`. For `U != 0` the mean flow and the Doppler terms of the
+  mean problem are not implemented and the option raises an error.
 * **Steady slopes (A3).** The steady problem is linear in the raft weight. For the reference raft of the
   manuscript (`lambda = 0.052 kg/m`) the steady slope next to the contact line is about 0.5, so the small-slope
   assumption holds only approximately; at `lambda = 0.005 kg/m` it is 0.05.

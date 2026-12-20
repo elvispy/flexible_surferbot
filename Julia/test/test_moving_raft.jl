@@ -509,3 +509,27 @@ end
     @test Fa ≈ Fb rtol = 1e-3                         # independent of the position of the planes
 end
 
+@testset "Moving raft: mean second-order tilt (A12), U = 0" begin
+    om = _OM
+    mk(; xm = 0.01, Fn = 1e-3 + 0im, H = 0.004) =
+        _P(U = 0.0, n = 81, Nz = 40, H = H, ell = 3.0, nu = 1e-9, Cv = 1e-4,
+           motor = PointMotor(Fn = Fn, xi_m = xm))
+    mt(p) = Surferbot.mean_tilt(p; h = Surferbot.solve_harmonic(p; keep_system = true))
+    m1 = mt(mk())
+    # far field: g eta_2 = -Q is the generalised Longuet-Higgins set-down, -omega^2 a^2 / (4 g sinh^2 kH)
+    p1 = mk(); h1 = Surferbot.solve_harmonic(p1; keep_system = true)
+    ix = last(m1.raft) + 60
+    k = abs(real(h1.kR[1])); a = abs(h1.eta[ix])
+    @test m1.eta2[ix] ≈ -om^2 * a^2 / (4 * p1.g * sinh(k * 0.004)^2) rtol = 3e-2
+    # a symmetric (centred) drive produces no mean tilt; mirroring the drive mirrors the tilt
+    m0 = mt(mk(xm = 0.0))
+    @test abs(m0.W2) < 1e-6 * abs(m1.W2)
+    mm = mt(mk(xm = -0.01))
+    @test mm.W2 ≈ -m1.W2 rtol = 1e-3
+    # second order in the amplitude
+    m2 = mt(mk(Fn = 2e-3 + 0im))
+    @test m2.W2 ≈ 4 * m1.W2 rtol = 1e-6
+    # size relative to the thrust it corrects
+    @test 0 < abs(m1.W2) < 0.5 * abs(Surferbot.solve_harmonic(mk()).F_T)
+end
+

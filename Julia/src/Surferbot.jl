@@ -105,7 +105,7 @@ export FlexibleParams,
        flexible_solver,
        flexible_surferbot_v2_julia,
        blasius_D, blasius_dD, blasius_b, surge_U1, speed_root,
-       MovingRaftParams, PointMotor, Orbit, solve_harmonic, solve_steady, outgoing_roots, moving_raft_solve, evaluate_balance, power_balance, extrapolated_thrust, contact_angles, momentum_flux_thrust
+       MovingRaftParams, PointMotor, Orbit, solve_harmonic, solve_steady, outgoing_roots, moving_raft_solve, evaluate_balance, power_balance, extrapolated_thrust, contact_angles, momentum_flux_thrust, mean_tilt
 
 """
     FlexibleParams{T<:Real}

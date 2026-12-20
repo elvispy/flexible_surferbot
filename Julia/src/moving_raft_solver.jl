@@ -861,6 +861,108 @@ function momentum_flux_thrust(h::MovingRaftResult, p::MovingRaftParams; offset::
     return p.d * (S(sys.iL - offset) - S(sys.iR + offset))
 end
 
+"""
+    mean_tilt(p; h = solve_harmonic(p; keep_system = true))
+
+Time-mean second-order elevation `eta_2` for `U = 0` (assumption A12) and the weight term `W2 = -g int lambda
+d(eta_2)/dxi` of the mean balance that it gives, in SI units. The mean problem is the static problem
+(`rho g eta - sigma eta'' = 0` outside, the loaded beam on the raft) forced by the products of the first-order
+solution:
+
+* free surface: `rho g eta_2 - sigma eta_2'' = -rho Q`, `Q = <|grad phi|^2>/2 + <eta d_t phi_z>` (Bernoulli, with the
+  Taylor term); in the far field this is the set-down `-k a^2 / (2 sinh 2kH)`;
+* raft: the beam equation of the mean forced by `-d rho Q`, by `R_2 = <N_1 eta_xixi> + <(lambda U_1' - f_x1) eta_xi>
+  + lambda g <eta_xi^2> / 2` and by the mean motor reaction `<F_n2>` and weight couple `m_p g <s_n eta_xi>`
+  of an internal mass.
+
+Returns `(xi, eta2, raft, W2, Q)`.
+"""
+function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = true)) where {T}
+    p.U == 0 || error("mean_tilt is implemented for U = 0")
+    ooa, w, rho, g, sg, d, L = p.ooa, p.omega, p.rho, p.g, p.sigma, p.d, p.L
+    xi = h.xi; Nx = length(xi); raft = h.raft; iL, iR = first(raft), last(raft); nr = length(raft)
+    xr = xi[raft]; wr = _trapw(xr)
+    D1 = _D(xi, 1, ooa)
+    # ---- Bernoulli forcing at the surface
+    phit = h.phi[end, :]; phiz = h.phi_z[end, :]
+    phix = D1 * phit
+    Q = 0.25 .* (abs2.(phix) .+ abs2.(phiz)) .+ 0.5 .* real.(h.eta .* conj.(im * w .* phiz))
+    # ---- first-order raft quantities
+    e = h.eta[raft]
+    Dr1, Dr2 = _D(xr, 1, ooa), _D(xr, 2, ooa)
+    e1, e2 = Dr1 * e, Dr2 * e
+    mot = p.motor
+    gl = gaussian_load(mot.xi_m / L, mot.width / L, xr ./ L) ./ L
+    lam = (p.lambda isa AbstractVector ? p.lambda : fill(p.lambda, nr)) .+ mot.m_p .* gl
+    Ft1 = mot isa Orbit ? mot.m_p * w^2 * mot.s_t : mot.Ft
+    pitch = g * sum(wr .* lam .* e1)
+    U1 = surge_U1(p.Fx1, Ft1, pitch, w, sum(wr .* lam), 0.0)
+    fx = fill(p.Fx1 / L, nr)
+    ft = Ft1 .* gl
+    integrand = im * w .* lam .* U1 .+ g .* lam .* e1 .- fx .- ft
+    # N_1(xi) = -int_xi^{L/2} integrand
+    cum = zeros(ComplexF64, nr)
+    for j in (nr - 1):-1:1
+        cum[j] = cum[j + 1] + 0.5 * (integrand[j] + integrand[j + 1]) * (xr[j + 1] - xr[j])
+    end
+    N1 = -cum
+    R2 = 0.5 .* real.(N1 .* conj.(e2)) .+ 0.5 .* real.((im * w .* lam .* U1 .- fx) .* conj.(e1)) .+
+         0.25 .* g .* lam .* abs2.(e1)
+    # internal mass: mean reaction and weight couple at the motor (Orbit only; a PointMotor prescribes its loads)
+    Fn2 = zeros(nr); chi = zeros(nr)
+    if mot isa Orbit
+        th = sum(gl .* e1 .* wr)            # eta_xi at the motor (the load is a narrow Gaussian)
+        Fn2 .= (-0.5 * mot.m_p * w^2 * real(th * conj(mot.s_t))) .* gl
+        chi .= (0.5 * mot.m_p * g * real(mot.s_n * conj(th))) .* gl
+    end
+    dchi = Dr1 * chi
+    N0 = p.N === :self_propelled ? sg * d : p.N === :tethered ? 0.0 : Float64(p.N)
+    EI = p.EI isa AbstractVector ? p.EI : fill(p.EI, nr)
+    Ti = Int[]; Tj = Int[]; Tv = Float64[]
+    add!(r, c, v) = (v == 0 || (push!(Ti, r); push!(Tj, c); push!(Tv, v)); nothing)
+    Ntot = Nx + nr
+    b = zeros(Ntot)
+    Lf, Rf = 1:iL, iR:Nx
+    Df2 = _embed(_D(xi[Lf], 2, ooa), collect(Lf), 1:(iL - 1), Nx) + _embed(_D(xi[Rf], 2, ooa), collect(Rf), (iR + 1):Nx, Nx)
+    Lout = _embed(_D(xi[Lf], 1, ooa), collect(Lf), iL:iL, Nx)
+    Rout = _embed(_D(xi[Rf], 1, ooa), collect(Rf), iR:iR, Nx)
+    Dr1e = _embed(Dr1, collect(raft), iL:iR, Nx); Dr2e = _embed(Dr2, collect(raft), iL:iR, Nx)
+    mi(j) = Nx + j
+    for ix in 1:Nx
+        if ix == 1 || ix == Nx
+            add!(ix, ix, g); b[ix] = -Q[ix]                       # far field: g eta_2 = -Q
+        elseif ix < iL || ix > iR
+            add!(ix, ix, rho * g)
+            cs, vs = findnz(Df2[ix, :]); for (c, v) in zip(cs, vs); add!(ix, c, -sg * v); end
+            b[ix] = -rho * Q[ix]
+        elseif iL < ix < iR
+            j = ix - iL + 1
+            add!(ix, ix, d * rho * g)
+            cs, vs = findnz(Dr2e[ix, :])
+            for (c, v) in zip(cs, vs); add!(ix, mi(c - iL + 1), v); add!(ix, c, -N0 * v); end
+            b[ix] = -d * rho * Q[ix] + R2[j] + Fn2[j] - dchi[j]       # -f_2 = +<F_n2>, couple chi_2 enters as d(chi)/dxi
+        end
+    end
+    for (ix, out) in ((iL, Lout), (iR, Rout))
+        cs, vs = findnz(Dr1e[ix, :])
+        for (c, v) in zip(cs, vs); add!(ix, mi(c - iL + 1), v); add!(ix, c, -N0 * v); end
+        cs, vs = findnz(out[ix, :]); for (c, v) in zip(cs, vs); add!(ix, c, sg * d * v); end
+    end
+    for j in 1:nr
+        row = mi(j)
+        add!(row, row, 1.0)
+        if 1 < j < nr
+            cs, vs = findnz(Dr2e[iL + j - 1, :])
+            for (c, v) in zip(cs, vs); add!(row, c, -EI[j] * v); end
+        end
+    end
+    x = sparse(Ti, Tj, Tv, Ntot, Ntot) \ b
+    eta2 = x[1:Nx]
+    slope = Dr1 * eta2[raft]
+    W2 = -g * sum(wr .* lam .* slope)
+    return (xi = xi, eta2 = eta2, raft = raft, W2 = W2, Q = Q, R2 = R2, slope = slope)
+end
+
 # ---------------------------------------------------------------- full model
 
 """
@@ -918,7 +1020,7 @@ end
 
 Harmonic and steady problems, first-order surge and mean balance at the speed `p.U`.
 """
-function evaluate_balance(p::MovingRaftParams{T}; extrapolate::Bool = false) where {T}
+function evaluate_balance(p::MovingRaftParams{T}; extrapolate::Bool = false, mean_tilt::Bool = false) where {T}
     h = solve_harmonic(p)
     st = solve_steady(p)
     L, w = p.L, p.omega
@@ -943,8 +1045,10 @@ function evaluate_balance(p::MovingRaftParams{T}; extrapolate::Bool = false) whe
             0.25 * sum(bw .* abs2.(e1))
     # extrapolate: the harmonic thrust is replaced by its first-order Richardson limit (see `extrapolated_thrust`)
     FT = (extrapolate ? extrapolated_thrust(p)[1] : h.F_T) + st.F_s
-    bal = p.Fa - Dmean + FT + st.W
-    return MovingRaftSolution{T}(p.U, h, st, U1, pitch, FT, st.W, Dmean, bal)
+    # mean_tilt: add the weight term of the mean second-order tilt (A12), implemented for U = 0
+    W = st.W + (mean_tilt ? Main.Surferbot.mean_tilt(p; h = solve_harmonic(p; keep_system = true)).W2 : 0.0)
+    bal = p.Fa - Dmean + FT + W
+    return MovingRaftSolution{T}(p.U, h, st, U1, pitch, FT, W, Dmean, bal)
 end
 
 """
