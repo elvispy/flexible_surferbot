@@ -492,5 +492,11 @@ end
     ps1 = _P(U = 0.02, n = 121, Nz = 16, lambda = 0.01, motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.0))
     a1 = Surferbot.contact_angles(Surferbot.solve_steady(ps1), ps1)
     @test 0.05 < abs(a1[2]) < 0.2          # about atan(0.10): the measured slope jump at lambda = 0.01 kg/m
+
+    # the mean-balance driver can report the extrapolated thrust: the balance changes by the thrust correction only
+    pe = _P(U = 0.02, n = 61, Nz = 16, Cv = 1e-4, lambda = 0.052)
+    b0, b1 = Surferbot.evaluate_balance(pe), Surferbot.evaluate_balance(pe; extrapolate = true)
+    @test b1.F_T - b0.F_T ≈ Surferbot.extrapolated_thrust(pe)[1] - Surferbot.solve_harmonic(pe).F_T rtol = 1e-9
+    @test b1.balance - b0.balance ≈ b1.F_T - b0.F_T rtol = 1e-9
 end
 

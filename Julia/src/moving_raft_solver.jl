@@ -888,11 +888,11 @@ function _with_U(p::MovingRaftParams{T}, U) where {T}
 end
 
 """
-    evaluate_balance(p)
+    evaluate_balance(p; extrapolate = false)
 
 Harmonic and steady problems, first-order surge and mean balance at the speed `p.U`.
 """
-function evaluate_balance(p::MovingRaftParams{T}) where {T}
+function evaluate_balance(p::MovingRaftParams{T}; extrapolate::Bool = false) where {T}
     h = solve_harmonic(p)
     st = solve_steady(p)
     L, w = p.L, p.omega
@@ -915,7 +915,8 @@ function evaluate_balance(p::MovingRaftParams{T}) where {T}
     ddD = p.U == 0 ? 0.0 : p.c_P * 0.664 * 0.75 * p.rho * p.d * sqrt(p.nu * L) / sqrt(abs(p.U)) * sign(p.U)
     Dmean = blasius_D(p.U; fr...) + 0.25 * ddD * abs2(U1) -
             0.25 * sum(bw .* abs2.(e1))
-    FT = h.F_T + st.F_s
+    # extrapolate: the harmonic thrust is replaced by its first-order Richardson limit (see `extrapolated_thrust`)
+    FT = (extrapolate ? extrapolated_thrust(p)[1] : h.F_T) + st.F_s
     bal = p.Fa - Dmean + FT + st.W
     return MovingRaftSolution{T}(p.U, h, st, U1, pitch, FT, st.W, Dmean, bal)
 end
