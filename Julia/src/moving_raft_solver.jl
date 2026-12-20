@@ -299,7 +299,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
     Nx = length(xi)
     # absorbing layers: i omega -> i omega + gamma(xi) in the surface conditions, cubic ramp
     xa = 0.5 + (ell - 0.5) * p.sponge_start
-    gam = [steady ? 0.0 : p.sponge * clamp((abs(x) - xa) / (ell - xa), 0.0, 1.0)^3 for x in xi]
+    gam = [(steady && !wavy) ? 0.0 : p.sponge * clamp((abs(x) - xa) / (ell - xa), 0.0, 1.0)^3 for x in xi]
     nr = n
     Nz = p.Nz
     zg = p.z_growth
@@ -507,7 +507,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         Dk1 = Df1 + Dr1; Dk2 = Df2 + Dr2
         for ix in 1:Nx
             if ix != inflow
-                steady || add!(ie(ix), ie(ix), iom + gam[ix]); add!(ie(ix), pz(ix, Nz), -1.0)
+                (steady ? gam[ix] != 0 && add!(ie(ix), ie(ix), gam[ix]) : add!(ie(ix), ie(ix), iom + gam[ix])); add!(ie(ix), pz(ix, Nz), -1.0)
                 cs, vs = findnz(Dk1[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -U * v); end
                 cs, vs = findnz(Dk2[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -2nu * v); end
             else

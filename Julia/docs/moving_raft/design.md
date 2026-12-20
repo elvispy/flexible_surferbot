@@ -99,4 +99,7 @@ far-field elevation is a single wave of the expected wavenumber, independent of 
 (it grows from 1.8e-3 N at 60 raft intervals to 5.2e-3 N at 200), because the contact lines carry the
 same weak singularity as the thrust, while the radiated wave power `P/U` moves from 2.0e-3 to 3.0e-3 N
 over the same range; `SteadyResult.R_wave` is `P/U` from the far-field amplitudes, and above `c_min` `F_s + W = -R_wave`
-(the pressure integral stays available as `F_s_pressure`).
+(the pressure integral stays available as `F_s_pressure`). The closure is checked independently by
+absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell = 5 L`, the raft elevation agrees to
+1.4% and the resistance to 3% with the product closure, and the resistance changes by 1% between
+`ell = 5 L` and `8 L`.

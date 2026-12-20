@@ -364,4 +364,12 @@ end
     s_lo = Surferbot.solve_steady(mk(3.0) |> p -> Surferbot.MovingRaftParams(; (k => getfield(p, k) for k in fieldnames(typeof(p)))..., U = 0.02))
     @test s_lo.R_wave == 0
     @test abs(s_lo.F_s + s_lo.W) < 0.05 * s3.R_wave
+    # independent check of the closure: absorbing layers on the surface rows instead of the product condition
+    # (the layers leave the near field, the wave amplitudes and the resistance unchanged)
+    pa = mk(5.0)
+    pb = Surferbot.MovingRaftParams(; (k => getfield(pa, k) for k in fieldnames(typeof(pa)))..., sponge = 40.0, sponge_start = 0.5)
+    sa = Surferbot.solve_steady(pa); sb = Surferbot.solve_steady(pb)
+    mid = (first(sa.raft) + last(sa.raft)) ÷ 2
+    @test sb.eta[mid] ≈ sa.eta[mid] rtol = 3e-2
+    @test sb.R_wave ≈ sa.R_wave rtol = 6e-2
 end
