@@ -90,7 +90,7 @@ converges in `n` at `U != 0`, and the mean-balance driver finds the speed root i
 Energy balance holds to 3% at `U = 0` (Nz = 60) and to 4% up to `|U| = 0.3 c_min`, with the work
 `U F_T_pressure` of the pressure force on the sliding contact patch and the bulk dissipation `P_visc`
 included. With the automatic vertical grading the ratio is within 1% of 1 at 0.9 `c_min` (n = 121 and 181); the
-mean thrust converges at first order in `n` (about 10% error at 80 raft intervals at 0.3 `c_min`), so
+mean thrust converges at first order in `n` (3% between n = 61 and 161 at 0.3 `c_min` since the kinematic row at the contact nodes averages the raft-side and free-side stencils; 10% before) (about 10% error at 80 raft intervals at 0.3 `c_min`), so
 `extrapolated_thrust` combines two grids by Richardson extrapolation, and the solver warns above
 0.2 `c_min`. The steady problem above `c_min` (case (ii), `c_min < |U| < sqrt(g H)`) closes each side with
 `d/dxi (d^2/dxi^2 + k^2)` for the `+-k` pair of steady waves (capillary upstream, gravity downstream). The

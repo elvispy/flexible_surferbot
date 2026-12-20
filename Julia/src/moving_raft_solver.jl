@@ -500,11 +500,21 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         # at grid scale, so G^-1 has a real pole and the coupled system a spurious neutral mode; and
         # the truncation G + 2 nu G^2 d^2 has a zero next to the frozen pole, mirrored into the
         # wrong (growing toward the outflow) half plane. u stays the chain G phi_z (diagnostic), W = eta - u.
-        # piecewise stencils: eta has a slope jump at the contact lines, so the raft nodes (contact
-        # nodes included: the fluid there moves with the raft) use raft-only stencils and the free
-        # nodes one-sided free stencils; a stencil across a contact line puts O(U [eta_xi]) errors
+        # piecewise stencils: eta has a slope jump at the contact lines, so the raft nodes use raft-only
+        # stencils, the free nodes one-sided free stencils and the contact nodes their average; a stencil across a contact line puts O(U [eta_xi]) errors
         # into the vertical velocity next to it
         Dk1 = Df1 + Dr1; Dk2 = Df2 + Dr2
+        # at the contact nodes the kinematic row averages the raft-side and the free-side stencils: the fluid
+        # there sees both slopes, and the average halves the O(h) error that the slope jump -U[eta_xi] puts in
+        # the power and the thrust (measured: 4% to 2% drift of the motor power between n = 61 and 161)
+        begin
+            L1 = _embed(_D(xi[Lf], 1, ooa), collect(Lf), iL:iL, Nx); R1 = _embed(_D(xi[Rf], 1, ooa), collect(Rf), iR:iR, Nx)
+            L2 = _embed(_D(xi[Lf], 2, ooa), collect(Lf), iL:iL, Nx); R2 = _embed(_D(xi[Rf], 2, ooa), collect(Rf), iR:iR, Nx)
+            Dk1 = Matrix(Dk1); Dk2 = Matrix(Dk2)
+            Dk1[iL, :] .= 0.5 .* (Dr1[iL, :] .+ L1[iL, :]); Dk1[iR, :] .= 0.5 .* (Dr1[iR, :] .+ R1[iR, :])
+            Dk2[iL, :] .= 0.5 .* (Dr2[iL, :] .+ L2[iL, :]); Dk2[iR, :] .= 0.5 .* (Dr2[iR, :] .+ R2[iR, :])
+            Dk1 = sparse(Dk1); Dk2 = sparse(Dk2)
+        end
         for ix in 1:Nx
             if ix != inflow
                 (steady ? gam[ix] != 0 && add!(ie(ix), ie(ix), gam[ix]) : add!(ie(ix), ie(ix), iom + gam[ix])); add!(ie(ix), pz(ix, Nz), -1.0)
