@@ -114,8 +114,10 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
   gives the weight term `W2`. Far from the raft `eta_2` equals the set-down `-omega^2 a^2 / (4 g sinh^2 kH)`.
   `evaluate_balance(p; mean_tilt = true)` adds `W2`. For `U != 0` below `c_min` the same sources, plus the mean
   kinematic source `<phi_x eta_x> + <eta phi_xx>` and the Doppler term `-U <eta phi_zxi>` of the Bernoulli mean,
-  drive the steady operator, so the mean current is part of the solution. Above `c_min` `mean_tilt` raises an error: trying the same sources there gave `W2` that changed by a factor 2-3
-  with the domain length and with `n`, because the mean forcing excites the steady wave pattern. The U -> 0 limit of the `U != 0` branch differs from the static
+  drive the steady operator, so the mean current is part of the solution. Above `c_min` `mean_tilt` raises an error: the mean sources are built from the first-order contact-line fields
+  (`phi_x`, `eta_x`), which are not grid-converged there (the thrust limit above), and `W2` then changes by a factor of
+  2-3 with `n` and with the domain length. A Dirichlet set-down at the inflow end did not change this, so the closure
+  is not the cause. The U -> 0 limit of the `U != 0` branch differs from the static
   branch by about 3% (inflow condition and contact-node stencils).
 * **Steady slopes (A3).** The steady problem is linear in the raft weight. For the reference raft of the
   manuscript (`lambda = 0.052 kg/m`) the steady slope next to the contact line is about 0.5, so the small-slope
