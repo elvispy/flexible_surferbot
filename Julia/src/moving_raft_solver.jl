@@ -542,8 +542,8 @@ Solve the harmonic problem at the mean speed `p.U` and evaluate the mean thrust.
 """
 function solve_harmonic(p::MovingRaftParams{T}; keep_system::Bool = false) where {T}
     sys = assemble_harmonic(p)
-    if abs(sys.nd.U) > 0.3 * _cmin(sys.nd.g, sys.nd.sigma, sys.nd.H)
-        @warn "|U| > 0.3 c_min: the mean thrust depends on the contact-line singularity of the slope and converges slowly in n (about 15% between the pressure-patch and energy estimates at 0.3 c_min); refine n before relying on it" maxlog = 1
+    if abs(sys.nd.U) > 0.6 * _cmin(sys.nd.g, sys.nd.sigma, sys.nd.H)
+        @warn "|U| > 0.6 c_min: the energy balance of the solution is not converged in n there (about 7% at 0.7 c_min, 18% at 0.9 c_min on 120 raft intervals); refine n and the domain length before relying on the thrust" maxlog = 1
     end
     x = sys.A \ sys.b
     (; Nx, Nz, NP, iL, iR, nr, nd) = sys

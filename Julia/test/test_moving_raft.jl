@@ -75,7 +75,7 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
             @test pb.J_R > 0 > pb.J_L                               # radiation leaves on both sides
         end
         @test errs[1] < 0.09 && errs[2] < 0.03 && errs[2] < errs[1]
-        for U in (0.02, -0.02)
+        for U in (0.02, -0.02, 0.069, -0.069)                        # up to 0.3 c_min
             p = _P(U = U, n = 81, Nz = 60, Cv = 1e-4, nu = 1e-9)
             h = Surferbot.solve_harmonic(p; keep_system = true)
             pb = Surferbot.power_balance(h, p; offset = 4)
