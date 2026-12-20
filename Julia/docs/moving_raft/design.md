@@ -98,4 +98,5 @@ far-field elevation is a single wave of the expected wavenumber, independent of 
 5%, and the force is resistive. The drag from the pressure integral on the raft does not converge in `n`
 (it grows from 1.8e-3 N at 60 raft intervals to 5.2e-3 N at 200), because the contact lines carry the
 same weak singularity as the thrust, while the radiated wave power `P/U` moves from 2.0e-3 to 3.0e-3 N
-over the same range; use `P/U` from the far-field amplitudes as the wave resistance.
+over the same range; `SteadyResult.R_wave` is `P/U` from the far-field amplitudes, and above `c_min` `F_s + W = -R_wave`
+(the pressure integral stays available as `F_s_pressure`).

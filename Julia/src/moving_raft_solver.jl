@@ -651,6 +651,8 @@ struct SteadyResult{T<:Real}
     F_s::T
     W::T
     vertical_residual::T
+    F_s_pressure::T      # F_s from the pressure integral on the raft (not grid-converged above c_min)
+    R_wave::T            # wave resistance from the radiated wave power (0 below c_min)
     system
 end
 
@@ -748,8 +750,42 @@ function solve_steady(p::MovingRaftParams{T}; keep_system::Bool = false) where {
     # vertical force balance: int (d p - lambda g) = -sigma d (s_R - s_L) (from the beam equation)
     vres = (sum(wr .* (d .* praft .- lam .* nd.g)) + sig * d * (sR - sL))
     Fscale = rho * w^2 * L^4
+    Rw = 0.0
+    if !static && abs(nd.U) >= _cmin(nd.g, nd.sigma, nd.H)
+        Rw = _wave_resistance(p, sys.xi .* L, eta .* L, iL, iR)
+        Fs_p = Fs * Fscale
+        Fs = (-Rw - W * Fscale) / Fscale       # the resistance replaces the contact-line-sensitive pressure integral
+    else
+        Fs_p = Fs * Fscale
+    end
     return SteadyResult{T}(p.U, sys.xi .* L, eta .* L, praft .* (rho * w^2 * L^2), M .* (rho * w^2 * L^5),
-                           iL:iR, Fs * Fscale, W * Fscale, vres * Fscale, keep_system ? sys : nothing)
+                           iL:iR, Fs * Fscale, W * Fscale, vres * Fscale, Fs_p, Rw, keep_system ? sys : nothing)
+end
+
+"""
+Wave resistance `R = P / U` of the steady pattern above `c_min` (SI): `P = d sum_j E_j |U - c_g,j|` over the
+capillary wave upstream and the gravity wave downstream, with `E_j = rho (g + sigma k^2 / rho) A_j^2 / 2`
+per unit area. The amplitudes come from least-squares fits of `eta` on windows `0.3 L` to `1 L` from the raft.
+"""
+function _wave_resistance(p::MovingRaftParams, x, eta, iL, iR)
+    L, U, H, g, rho, sg = p.L, p.U, isnothing(p.H) ? p.deep_X : p.H, p.g, p.rho, p.sigma
+    roots = _real_roots(U / (p.omega * L), g / (p.omega^2 * L), sg / (rho * p.omega^2 * L^3), H / L; w = 0.0)
+    ks = abs.(first.(roots)) ./ L
+    kc, kg = maximum(ks), minimum(ks)
+    Om(k) = sqrt((g * k + sg / rho * k^3) * tanh(k * H))
+    cg(k) = (h = 1e-6 * k; (Om(k + h) - Om(k - h)) / (2h))
+    function amp(k, lo, hi)
+        m = (x .>= lo) .& (x .<= hi)
+        X = hcat(cos.(k .* x[m]), sin.(k .* x[m]), ones(count(m)))
+        c = X \ eta[m]
+        return hypot(c[1], c[2])
+    end
+    up, dn = U > 0 ? (true, false) : (false, true)     # capillary waves lie ahead of the raft
+    Ac = U > 0 ? amp(kc, x[iR] + 0.3L, x[iR] + L) : amp(kc, x[iL] - L, x[iL] - 0.3L)
+    Ag = U > 0 ? amp(kg, x[iL] - 1.5L, x[iL] - 0.3L) : amp(kg, x[iR] + 0.3L, x[iR] + 1.5L)
+    E(k, A) = 0.5 * (rho * g + sg * k^2) * A^2
+    P = p.d * (E(kc, Ac) * abs(cg(kc) - abs(U)) + E(kg, Ag) * abs(abs(U) - cg(kg)))
+    return P / abs(U)
 end
 
 """

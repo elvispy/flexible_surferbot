@@ -354,8 +354,14 @@ end
     @test up3[2] < 0.35 && up5[2] < 0.35         # upstream: capillary wave (damped by viscosity, hence the looser fit)
     @test dn3[1] ≈ dn5[1] rtol = 5e-2            # independent of the domain length
     @test up3[1] ≈ up5[1] rtol = 5e-2
-    @test s3.F_s + s3.W < 0 && s5.F_s + s5.W < 0   # a wave resistance: the steady force opposes the motion
+    @test s3.R_wave > 0
+    @test s3.F_s + s3.W ≈ -s3.R_wave rtol = 1e-9                     # the steady force is the wave resistance
+    @test s3.R_wave ≈ s5.R_wave rtol = 5e-2                          # independent of the domain length
+    s101 = Surferbot.solve_steady(_P(U = U, n = 101, Nz = 28, ell = 3.0, lambda = 0.052, Cv = 1e-4))
+    @test s101.R_wave ≈ s3.R_wave rtol = 0.15                        # moves slowly with n (pressure integral: 2x)
+    @test 5e-4 < s3.R_wave < 6e-3                                    # order of magnitude of the wave power
     # no waves below c_min: the same configuration at U = 0.02 has no pattern (resistance proportional to nu)
     s_lo = Surferbot.solve_steady(mk(3.0) |> p -> Surferbot.MovingRaftParams(; (k => getfield(p, k) for k in fieldnames(typeof(p)))..., U = 0.02))
-    @test abs(s_lo.F_s + s_lo.W) < 0.05 * abs(s3.F_s + s3.W)
+    @test s_lo.R_wave == 0
+    @test abs(s_lo.F_s + s_lo.W) < 0.05 * s3.R_wave
 end
