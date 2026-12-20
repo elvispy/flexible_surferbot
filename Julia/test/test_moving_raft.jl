@@ -466,5 +466,11 @@ end
     j1, j2 = jump(0.005), jump(0.01)
     @test j2 / j1 ≈ 2 rtol = 1e-2
     @test j1^2 / 2 < 1.5e-3
+
+    # A8/A10: the surge oscillation is small against the mean speed, |U1| << |U0| (quasi-steady friction law and
+    # constant mean speed), measured ratio 7e-4
+    pu = _P(U = 0.02, n = 61, Nz = 16, Cv = 1e-4, lambda = 0.052, regime = :driven, Fa = 1e-4)
+    bu = Surferbot.evaluate_balance(pu)
+    @test abs(bu.U1) < 1e-2 * abs(pu.U)
 end
 
