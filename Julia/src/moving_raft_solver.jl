@@ -463,6 +463,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false, mean = not
             if ix == inflow
                 if steady && !wavy
                     add!(iu(ix), iu(ix), 1.0)         # eta_s = 0 at the inflow end
+                    isnothing(mean) || (b[iu(ix)] = -mean.Q[ix] / g)   # mean problem: local set-down g eta_2 = -Q at the inflow end
                 else
                     # product condition on eta at the inflow end: the fluid that enters carries only
                     # the outgoing waves (a frozen-pattern component would violate it)
@@ -955,6 +956,7 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
     pitch = g * sum(wr .* lam .* e1)
     Dp = U == 0 ? 0.0 : blasius_dD(U; rho = rho, nu = p.nu, d = d, L = L, alpha = p.c_P)
     U1 = surge_U1(p.Fx1, Ft1, pitch, w, sum(wr .* lam), Dp)
+    Q = Q .- 0.5 .* real.(U1 .* conj.(phix))           # Doppler products of the surge velocity, -<U1 phi_xi>
     fx = fill(p.Fx1 / L, nr)
     ft = Ft1 .* gl
     integrand = im * w .* lam .* U1 .+ g .* lam .* e1 .- fx .- ft
@@ -985,7 +987,7 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
         Pe[iR, :] .= 0.5 .* (_embed(_D(xr, 1, ooa), collect(raft), iR:iR, Nx)[iR, :] .+ _embed(_D(xi[Rf], 1, ooa), collect(Rf), iR:iR, Nx)[iR, :])
         etax = Pe * h.eta
         phixx = _D(xi, 2, ooa) * phit
-        Kk = 0.5 .* real.(phix .* conj.(etax)) .+ 0.5 .* real.(h.eta .* conj.(phixx))
+        Kk = 0.5 .* real.(phix .* conj.(etax)) .+ 0.5 .* real.(h.eta .* conj.(phixx)) .- 0.5 .* real.(U1 .* conj.(etax))
         # nondimensional sources (rho = L = omega = 1)
         Rn = (R2 .+ Fn2 .- dchi) ./ (rho * w^2 * L^3)
         src = (Q = Q ./ (w^2 * L^2), K = Kk ./ (w * L), R = Rn)
@@ -995,7 +997,7 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
         eta2 = etan .* L
         slope = Dr1 * eta2[raft]
         W2 = -g * sum(wr .* lam .* slope)
-        return (xi = xi, eta2 = eta2, raft = raft, W2 = W2, Q = Q, R2 = R2, slope = slope)
+        return (xi = xi, eta2 = eta2, raft = raft, W2 = W2, Q = Q, R2 = R2, slope = slope, U1 = U1, phix = phix)
     end
     N0 = p.N === :self_propelled ? sg * d : p.N === :tethered ? 0.0 : Float64(p.N)
     EI = p.EI isa AbstractVector ? p.EI : fill(p.EI, nr)
@@ -1041,7 +1043,7 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
     eta2 = x[1:Nx]
     slope = Dr1 * eta2[raft]
     W2 = -g * sum(wr .* lam .* slope)
-    return (xi = xi, eta2 = eta2, raft = raft, W2 = W2, Q = Q, R2 = R2, slope = slope)
+    return (xi = xi, eta2 = eta2, raft = raft, W2 = W2, Q = Q, R2 = R2, slope = slope, U1 = U1, phix = phix)
 end
 
 const _mean_tilt_fn = mean_tilt   # `evaluate_balance` has a keyword of the same name
