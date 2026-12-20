@@ -102,3 +102,17 @@ the wave resistance. With the averaged contact-node stencils they agree to 1% at
 absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell = 5 L`, the raft elevation agrees to
 1.4% and the resistance to 3% with the product closure, and the resistance changes by 1% between
 `ell = 5 L` and `8 L`.
+
+## Stated limits
+
+* **Thrust accuracy.** At `U != 0` the mean thrust converges at first order in `n` (3% between 60 and 160 raft
+  intervals at 0.3 `c_min`). `extrapolated_thrust(p)` and `evaluate_balance(p; extrapolate = true)` report the
+  two-grid Richardson value at twice the cost. The leading error comes from the slope jump at the contact lines;
+  a singular-function enrichment would remove it.
+* **Mean tilt (A12).** The weight term uses the steady slope only. The change of mean tilt caused by the
+  oscillation is not computed; for a heavy raft it can be of the order of the thrust.
+* **Steady slopes (A3).** The steady problem is linear in the raft weight. For the reference raft of the
+  manuscript (`lambda = 0.052 kg/m`) the steady slope next to the contact line is about 0.5, so the small-slope
+  assumption holds only approximately; at `lambda = 0.005 kg/m` it is 0.05.
+* **Steady waves above `c_min`.** The wave resistance from the pressure integral and from the radiated power agree
+  to 4% at 160 raft intervals and both still rise by about 5% between 120 and 160.
