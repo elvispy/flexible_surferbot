@@ -520,10 +520,11 @@ end
     m1 = mt(mk())
     # far field: g eta_2 = -Q is the generalised Longuet-Higgins set-down, -omega^2 a^2 / (4 g sinh^2 kH)
     p1 = mk(); h1 = Surferbot.solve_harmonic(p1; keep_system = true)
-    ix = last(m1.raft) + 60
+    ix = last(m1.raft) + 100      # the free-surface row is g eta2 - (sigma/rho) eta2'' = -Q: the local set-down holds where Q varies slowly on the capillary length
     k = abs(real(h1.kR[1])); a = abs(h1.eta[ix])
-    # the raft-frame mean adds the Doppler product of the surge velocity to the set-down (4.5% here)
-    @test m1.eta2[ix] ≈ -om^2 * a^2 / (4 * p1.g * sinh(k * 0.004)^2) rtol = 6e-2
+    # the raft-frame mean adds the Doppler product of the surge velocity to the set-down 
+    @test m1.eta2[ix] ≈ -om^2 * a^2 / (4 * p1.g * sinh(k * 0.004)^2) rtol = 3e-2
+    @test m1.eta2[ix] * p1.g ≈ -m1.Q[ix] rtol = 3e-2   # local relation in the smooth far field (it fails within about 60 nodes of the raft, where Q has structure on the capillary length)
     # a symmetric (centred) drive produces no mean tilt; mirroring the drive mirrors the tilt
     m0 = mt(mk(xm = 0.0))
     @test abs(m0.W2) < 1e-6 * abs(m1.W2)
