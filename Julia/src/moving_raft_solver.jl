@@ -775,15 +775,18 @@ function _wave_resistance(p::MovingRaftParams, x, eta, iL, iR)
     kc, kg = maximum(ks), minimum(ks)
     Om(k) = sqrt((g * k + sg / rho * k^3) * tanh(k * H))
     cg(k) = (h = 1e-6 * k; (Om(k + h) - Om(k - h)) / (2h))
-    function amp(k, lo, hi)
+    # amplitude at the contact line: the wave decays in space like exp(-kappa d), kappa = 2 nu k^2 / |c_g - U|
+    nu = p.nu
+    function amp(k, lo, hi, x0)
+        kap = 2nu * k^2 / abs(cg(k) - abs(U))
         m = (x .>= lo) .& (x .<= hi)
-        X = hcat(cos.(k .* x[m]), sin.(k .* x[m]), ones(count(m)))
+        dec = exp.(-kap .* abs.(x[m] .- x0))
+        X = hcat(dec .* cos.(k .* x[m]), dec .* sin.(k .* x[m]), ones(count(m)))
         c = X \ eta[m]
         return hypot(c[1], c[2])
     end
-    up, dn = U > 0 ? (true, false) : (false, true)     # capillary waves lie ahead of the raft
-    Ac = U > 0 ? amp(kc, x[iR] + 0.3L, x[iR] + L) : amp(kc, x[iL] - L, x[iL] - 0.3L)
-    Ag = U > 0 ? amp(kg, x[iL] - 1.5L, x[iL] - 0.3L) : amp(kg, x[iR] + 0.3L, x[iR] + 1.5L)
+    Ac = U > 0 ? amp(kc, x[iR] + 0.3L, x[iR] + L, x[iR]) : amp(kc, x[iL] - L, x[iL] - 0.3L, x[iL])
+    Ag = U > 0 ? amp(kg, x[iL] - 1.5L, x[iL] - 0.3L, x[iL]) : amp(kg, x[iR] + 0.3L, x[iR] + 1.5L, x[iR])
     E(k, A) = 0.5 * (rho * g + sg * k^2) * A^2
     P = p.d * (E(kc, Ac) * abs(cg(kc) - abs(U)) + E(kg, Ag) * abs(abs(U) - cg(kg)))
     return P / abs(U)

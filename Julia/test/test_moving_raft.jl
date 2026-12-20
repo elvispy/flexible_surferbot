@@ -22,7 +22,7 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
         h = Surferbot.solve_harmonic(p)
         @test maximum(abs, h.eta) == 0
         @test h.F_T == 0
-        @test_throws ErrorException Surferbot.solve_steady(_P(U = 0.5))     # |U| above c_min: out of scope (A15)
+        @test_throws ErrorException Surferbot.solve_steady(_P(U = 0.5))     # |U| above sqrt(g H) = 0.443: outside the steady closures
     end
 
     @testset "tethered limit: U -> 0 reproduces flexible_solver" begin
@@ -359,7 +359,7 @@ end
     @test s3.R_wave ≈ s5.R_wave rtol = 5e-2                          # independent of the domain length
     s101 = Surferbot.solve_steady(_P(U = U, n = 101, Nz = 28, ell = 3.0, lambda = 0.052, Cv = 1e-4))
     @test s101.R_wave ≈ s3.R_wave rtol = 0.15                        # moves slowly with n (pressure integral: 2x)
-    @test 5e-4 < s3.R_wave < 6e-3                                    # order of magnitude of the wave power
+    @test 5e-4 < s3.R_wave < 1.5e-2                                   # order of magnitude of the wave power
     # no waves below c_min: the same configuration at U = 0.02 has no pattern (resistance proportional to nu)
     s_lo = Surferbot.solve_steady(mk(3.0) |> p -> Surferbot.MovingRaftParams(; (k => getfield(p, k) for k in fieldnames(typeof(p)))..., U = 0.02))
     @test s_lo.R_wave == 0
@@ -372,4 +372,56 @@ end
     mid = (first(sa.raft) + last(sa.raft)) ÷ 2
     @test sb.eta[mid] ≈ sa.eta[mid] rtol = 3e-2
     @test sb.R_wave ≈ sa.R_wave rtol = 6e-2
+end
+
+@testset "Moving raft: coverage additions" begin
+    # friction product-integration weights integrate b exactly
+    xs = collect(range(-_fl.L / 2, _fl.L / 2; length = 81))
+    for U in (0.01, -0.02)
+        @test sum(Surferbot._friction_weights(xs, U; rho = _fl.rho, nu = _fl.nu, d = _fl.d, L = _fl.L, alpha = 1.0)) ≈
+              blasius_D(U; _fl...) rtol = 1e-9
+    end
+
+    # static equilibrium: heave of a stiff raft carrying its own weight (hydrostatic plus capillary restoring
+    # force, effective length L + 2 l_c)
+    ps = _P(U = 0.0, n = 41, Nz = 8, lambda = 0.052, EI = 1e3 * _P().EI,
+            motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.0))
+    st = Surferbot.solve_steady(ps)
+    lc = sqrt(ps.sigma / (ps.rho * ps.g))
+    heave = -ps.lambda * ps.L / (ps.rho * ps.d * (ps.L + 2lc))
+    @test st.eta[first(st.raft) + (length(st.raft) - 1) ÷ 2] ≈ heave rtol = 3e-3
+
+    # continuity of the harmonic solution as U -> 0 (the U = 0 and U != 0 paths differ)
+    h0 = Surferbot.solve_harmonic(_P(U = 0.0, n = 61, Nz = 16, Cv = 1e-4))
+    h1 = Surferbot.solve_harmonic(_P(U = 1e-5, n = 61, Nz = 16, Cv = 1e-4))
+    @test norm(h1.eta[h1.raft] - h0.eta[h0.raft]) / norm(h0.eta[h0.raft]) < 3e-3   # measured 1.0e-3: the two paths differ at O(h)
+    @test h1.F_T ≈ h0.F_T rtol = 1e-2
+
+    # mirror covariance of the steady problem (uniform raft, no point mass)
+    mk(U) = _P(U = U, n = 61, Nz = 16, lambda = 0.052, motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.0))
+    sp, sm = Surferbot.solve_steady(mk(0.02)), Surferbot.solve_steady(mk(-0.02))
+    @test norm(sp.eta - reverse(sm.eta)) / norm(sp.eta) < 1e-6
+
+    # A4: the rho g part of the underside pressure gives the horizontal force (1/4) rho g d [|eta|^2] between the ends
+    hh = Surferbot.solve_harmonic(_P(U = 0.0, n = 61, Nz = 16))
+    pp = _P(U = 0.0, n = 61, Nz = 16)
+    xr = hh.xi[hh.raft]; er = hh.eta[hh.raft]
+    e1 = Surferbot.getNonCompactFDmatrix(length(xr), xr[2] - xr[1], 1, 4) * er
+    wr = fill(xr[2] - xr[1], length(xr)); wr[[1, end]] ./= 2
+    F_quad = 0.5 * pp.rho * pp.g * pp.d * sum(wr .* real.(er .* conj.(e1)))
+    @test F_quad ≈ 0.25 * pp.rho * pp.g * pp.d * (abs2(er[end]) - abs2(er[1])) rtol = 1e-3
+
+    # A4/A5: a vertical load balance, int (p d - lambda g) = -sigma d (s_R - s_L), holds for the steady raft
+    for U in (0.0, 0.02, -0.02)
+        sv = Surferbot.solve_steady(_P(U = U, n = 61, Nz = 16, lambda = 0.052))
+        @test abs(sv.vertical_residual) < 1e-2 * 0.052 * 9.81 * 0.05
+    end
+
+    # A5: an applied couple chi (motor couple C) enters the power balance of the energy flux
+    pc = _P(U = 0.0, n = 61, Nz = 40, Cv = 1e-4,
+            motor = Surferbot.PointMotor(Fn = 0.0im, C = 2e-5 + 0im, xi_m = 0.01))
+    hc = Surferbot.solve_harmonic(pc; keep_system = true)
+    bc = Surferbot.power_balance(hc, pc; offset = 4)
+    @test bc.P_motor > 0
+    @test (bc.J_R - bc.J_L + bc.P_visc) / (bc.P_motor - bc.P_beam) ≈ 1 rtol = 6e-2
 end
