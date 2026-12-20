@@ -43,10 +43,12 @@ end
 SI parameters of the moving raft. `U` is the mean speed (m/s, positive toward +x). `N` is the
 axial force: `:self_propelled` (`sigma d`, the harmonic closure of the self-propelled regime),
 `:tethered` (zero, the model of the tethered paper), or a number in N. `H = nothing` uses the
-deep-water rule `H = deep_X / min(k1, 2/L)`. Numerical parameters: `n` nodes on the raft (odd),
-`ell` the half length of the computed domain in units of `L` (`nothing`: `max(H/L, 3)`), `Nz`
-vertical nodes, with surface spacing `dz_surface` (units of `H`-grid, geometric growth
-`z_growth`; `nothing` for a uniform grid).
+deep-water rule `H = deep_X / min(k1, 2/L)`. `motor` is a [`PointMotor`](@ref) or an
+[`Orbit`](@ref). `regime` is `:self_propelled` (mean balance with no applied force) or `:driven`
+(applied steady force `Fa`); `c_P` scales the Blasius friction and `Fx1` is a first-order
+horizontal load. Numerical parameters: `n` nodes on the raft (odd), `ell` the half length of the
+computed domain in units of `L` (`nothing`: `max(H/L, 3)`), `Nz` vertical nodes (geometric spacing
+growth `z_growth`, `nothing` for the default), `ooa` the finite-difference order.
 """
 Base.@kwdef struct MovingRaftParams{T<:Real}
     rho::T = 1000.0
@@ -183,8 +185,8 @@ end
     assemble_harmonic(p)
 
 Sparse system of the harmonic problem, in units `rho = L = omega = 1`. Unknowns: `phi` and `phi_z`
-on the grid, `u`, `w`, `eta` on the surface (`eta = u + 2 nu w`, with `u = G phi_z` and
-`w = G d_xixi u`, `G` the causal inverse of `i - U d_xi`) and `M` on the raft.
+on the grid, `u`, `w`, `eta` on the surface (`eta = u + W`, with `u = G phi_z` and
+`W = 2 nu G d_xixi u`, `G` the causal inverse of `i - U d_xi`) and `M` on the raft.
 """
 function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
     nd = nondim(p)
@@ -240,7 +242,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
                   _embed(_fdm(Nx, q, ooa) ./ dx^q, collect(1:Nx), 1:Nx, Nx)
     Df1 = emb(1, :Lf) + emb(1, :Rf); Df2 = emb(2, :Lf) + emb(2, :Rf)
     Dr1 = emb(1, :raft); Dr2 = emb(2, :raft)
-    Da2 = emb(2, :all)
+    Da1 = emb(1, :all); Da2 = emb(2, :all)
     # one-sided outer slopes at the contact nodes (free-side stencils)
     Lout = _embed(_fdm(iL, 1, ooa) ./ dx, collect(Lf), iL:iL, Nx)
     Rout = _embed(_fdm(Nx - iR + 1, 1, ooa) ./ dx, collect(Rf), iR:iR, Nx)
@@ -352,7 +354,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
             add!(iu(ix), iu(ix), im); add!(iu(ix), pz(ix, Nz), -1.0)
             add!(iw(ix), iw(ix), im)
             cs, vs = findnz(Da2[ix, :])
-            for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -v); end
+            for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -2nu * v); end
         end
     else
         beta = 1 / abs(U)
@@ -381,16 +383,38 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
                 ia = ix - step                  # upstream node a, current node b = ix
                 add!(iu(ix), iu(ix), 1.0); add!(iu(ix), iu(ia), -E)
                 add!(iu(ix), pz(ia, Nz), -ca); add!(iu(ix), pz(ix, Nz), -cb)
-                add!(iw(ix), iw(ix), 1.0); add!(iw(ix), iw(ia), -E)
-                cs, vs = findnz(Da2[ia, :])
-                for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -ca * v); end
-                cs, vs = findnz(Da2[ix, :])
-                for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -cb * v); end
+                if steady
+                    add!(iw(ix), iw(ix), 1.0); add!(iw(ix), iw(ia), -E)
+                    cs, vs = findnz(Da2[ia, :])
+                    for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -2nu * ca * v); end
+                    cs, vs = findnz(Da2[ix, :])
+                    for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -2nu * cb * v); end
+                end
             end
         end
     end
-    for ix in 1:Nx
-        add!(ie(ix), ie(ix), 1.0); add!(ie(ix), iu(ix), -1.0); add!(ie(ix), iw(ix), -2nu)
+    if U != 0
+        # eta solves the kinematic condition K eta = (i - U d - 2 nu d^2) eta = phi_z directly, with
+        # the product condition at the inflow end (row iu(inflow) above). Composing eta = (u + W) from
+        # the chain is not usable here: the two-point exponential chain has a discrete symbol
+        # (c_a z + c_b) / (1 - E z), z = e^{i k dx}, with |c_a| = |c_b|, i.e. a zero on the real k axis
+        # at grid scale, so G^-1 has a real pole and the coupled system a spurious neutral mode; and
+        # the truncation G + 2 nu G^2 d^2 has a zero next to the frozen pole, mirrored into the
+        # wrong (growing toward the outflow) half plane. u stays the chain G phi_z (diagnostic), W = eta - u.
+        for ix in 1:Nx
+            if ix != inflow
+                steady || add!(ie(ix), ie(ix), iom); add!(ie(ix), pz(ix, Nz), -1.0)
+                cs, vs = findnz(Da1[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -U * v); end
+                cs, vs = findnz(Da2[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -2nu * v); end
+            else
+                add!(ie(ix), ie(ix), 1.0); add!(ie(ix), iu(ix), -1.0)   # u = eta at the inflow node
+            end
+            ix == inflow || (add!(iw(ix), iw(ix), 1.0); add!(iw(ix), ie(ix), -1.0); add!(iw(ix), iu(ix), 1.0))
+        end
+    else
+        for ix in 1:Nx
+            add!(ie(ix), ie(ix), 1.0); add!(ie(ix), iu(ix), -1.0); add!(ie(ix), iw(ix), -1.0)
+        end
     end
 
     # ---- moment law
@@ -424,6 +448,7 @@ struct MovingRaftResult{T<:Real}
     z::Vector{T}
     eta::Vector{Complex{T}}
     phi::Matrix{Complex{T}}
+    phi_z::Matrix{Complex{T}}
     phi_top::Vector{Complex{T}}
     M::Vector{Complex{T}}
     p_raft::Vector{Complex{T}}
@@ -448,6 +473,7 @@ function solve_harmonic(p::MovingRaftParams{T}; keep_system::Bool = false) where
     (; Nx, Nz, NP, iL, iR, nr, dx, nd) = sys
     L, w, rho = p.L, p.omega, p.rho
     phi = reshape(x[1:NP], Nz, Nx)
+    phiz = reshape(x[(NP + 1):(2NP)], Nz, Nx)
     eta = x[(2NP + 2Nx + 1):(2NP + 3Nx)]
     M = x[(2NP + 3Nx + 1):end]
     raft = iL:iR
@@ -492,7 +518,7 @@ function solve_harmonic(p::MovingRaftParams{T}; keep_system::Bool = false) where
     direct = Ft2 - 0.5 * sum(wts .* real.((d .* praft .- fv) .* conj.(e1))) * dx - capl
     Fs = rho * w^2 * L^4
     return MovingRaftResult{T}(p.U, sys.xi .* L, sys.z .* L, eta .* L,
-                               phi .* (w * L^2), phit .* (w * L^2), M .* (rho * w^2 * L^5),
+                               phi .* (w * L^2), phiz .* (w * L), phit .* (w * L^2), M .* (rho * w^2 * L^5),
                                praft .* (rho * w^2 * L^2), raft, FT * Fs, direct * Fs, Ft2 * Fs, pressure * Fs,
                                Complex{T}.(sys.kR ./ L), Complex{T}.(sys.kL ./ L),
                                keep_system ? sys : nothing)
@@ -612,7 +638,6 @@ function solve_steady(p::MovingRaftParams{T}; keep_system::Bool = false) where {
     sR = (_fdm(Nx - iR + 1, 1, p.ooa) ./ dx)[1, :]' * eta[iR:Nx]
     wts = ones(nr); wts[1] = wts[end] = 0.5
     lam, sig, d = sys.lam, nd.sigma, nd.d
-    nu_ = nd
     Fs = -sum(wts .* (d .* praft .- lam .* nd.g) .* e1) * dx - 0.5 * sig * d * (sR^2 - sL^2)
     W = -nd.g * sum(wts .* lam .* e1) * dx
     # vertical force balance: int (d p - lambda g) = -sigma d (s_R - s_L) (from the beam equation)
@@ -746,4 +771,58 @@ function moving_raft_solve(p::MovingRaftParams{T}; U = nothing, Umax = nothing, 
         abs(b - a) <= tol * max(abs(c), 1e-12) && break
     end
     return evaluate_balance(_with_U(p, (a + b) / 2))
+end
+
+# ---------------------------------------------------------------- power balance
+
+"""
+    power_balance(h, p; offset = 3)
+
+Mean powers (W) of a harmonic solution `h`: `P_motor` (work of the normal loads and couples on the
+raft), `P_beam` (structural damping), and the mean energy flux `J(xi)` through the planes `offset`
+nodes outside the right and left contact lines (`J_R`, `J_L`), with
+`J = int <p phi_xi> dz - sigma <eta_xi D eta> - U e`, `D = i omega - U d_xi`, and `e` the energy per unit length.
+Without dissipation in the fluid `P_motor - P_beam = J_R - J_L`.
+"""
+function power_balance(h::MovingRaftResult, p::MovingRaftParams; offset::Int = 3)
+    sys = h.system
+    sys === nothing && error("solve_harmonic(...; keep_system = true) is required")
+    Nx, Nz, iL, iR, nr = sys.Nx, sys.Nz, sys.iL, sys.iR, sys.nr
+    L, w, rho = p.L, p.omega, p.rho
+    dx = sys.dx * L
+    U = p.U
+    D1 = _fdm(Nx, 1, p.ooa) ./ dx
+    phi, phiz, eta = h.phi, h.phi_z, h.eta
+    phix = (D1 * phi')'                       # Nz x Nx
+    etax = D1 * eta
+    Dphi = im * w .* phi .- U .* phix
+    Deta = im * w .* eta .- U .* etax
+    z = h.z
+    wz = zeros(Nz)
+    for k in 1:(Nz - 1)
+        wz[k] += (z[k + 1] - z[k]) / 2; wz[k + 1] += (z[k + 1] - z[k]) / 2
+    end
+    function J(ix)
+        Fp = -rho * 0.5 * sum(wz .* real.(Dphi[:, ix] .* conj.(phix[:, ix])))
+        Fs = -p.sigma * 0.5 * real(etax[ix] * conj(Deta[ix]))
+        e = rho * 0.25 * sum(wz .* (abs2.(phix[:, ix]) .+ abs2.(phiz[:, ix]))) +
+            0.25 * rho * p.g * abs2(eta[ix]) + 0.25 * p.sigma * abs2(etax[ix])
+        return p.d * 0 + (Fp + Fs - U * e) * 1.0
+    end
+    # per unit width the fluid fields carry the factor d for the raft but the flux is per unit
+    # width of the strip, which is d for the raft forces; scale by d to compare with the motor power
+    JR, JL = J(iR + offset) * p.d, J(iL - offset) * p.d
+    # motor power
+    mot = p.motor
+    Fn, Cc, xim, wdt = mot isa Orbit ? (-mot.m_p * w^2 * mot.s_n, -mot.m_p * p.g * mot.s_t, mot.xi_m, mot.width) :
+                                       (mot.Fn, mot.C, mot.xi_m, mot.width)
+    xr = h.xi[iL:iR]
+    gl = gaussian_load(xim / L, wdt / L, xr ./ L) ./ L
+    e = eta[iL:iR]
+    e1 = (_fdm(nr, 1, p.ooa) ./ dx) * e
+    e2 = (_fdm(nr, 2, p.ooa) ./ dx^2) * e
+    wts = ones(nr); wts[1] = wts[end] = 0.5
+    Pm = sum(wts .* (-0.5 * real.(Fn .* gl .* conj.(im * w .* e)) .+ 0.5 * real.(Cc .* gl .* conj.(im * w .* e1)))) * dx
+    Pb = 0.5 * w^2 * p.Cv * sum(wts .* abs2.(e2)) * dx
+    return (P_motor = Pm, P_beam = Pb, J_R = JR, J_L = JL)
 end

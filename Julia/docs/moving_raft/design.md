@@ -7,37 +7,48 @@ test battery. The v1 solver is not modified.
 
 ## Layout
 
-* `Julia/src/moving_raft.jl`, included from `Surferbot.jl` after `flexible_solver`.
-  Exports `MovingRaftParams`, `MovingRaftResult`, `moving_raft_solve`.
-* Reuses `fd.jl` (finite-difference weights) and `solve_tensor_system`. No v1 function changes.
+* `Julia/src/moving_raft.jl`: Blasius friction (`blasius_D`, `blasius_dD`, `blasius_b`), surge
+  transfer function `surge_U1` and the bisection `speed_root`.
+* `Julia/src/moving_raft_solver.jl`: `MovingRaftParams`, motors (`PointMotor`, `Orbit`),
+  `outgoing_roots`, `solve_harmonic`, `solve_steady`, `power_balance`, `evaluate_balance` and
+  `moving_raft_solve`. Both files are included from `Surferbot.jl` after `utils.jl`.
+* Reuses `fd.jl`. No v1 function changes.
 * Tests in `Julia/test/test_moving_raft.jl`, included from `runtests.jl`.
 
 ## Interface
 
 ```julia
-MovingRaftParams(; rho, nu, sigma, g, H,          # fluid
-                   L, d, lambda, EI, Cv, h_r,       # raft (vectors allowed)
-                   omega, motor,                    # motor = Orbit(m_p, xi_m, s_t, s_n) or Loads(f, ft, chi)
-                   regime = :self_propelled,        # or :driven with U0 and F_a
-                   drag = BlasiusDrag(c_P),         # or NoDrag()
-                   ell, n, Nz, ooa)                 # truncation and grid
-moving_raft_solve(p; U = nothing) -> MovingRaftResult
+p = MovingRaftParams(; rho, nu, sigma, g, H, L, d, lambda, EI, Cv, omega,
+                       motor = PointMotor(...) | Orbit(...),
+                       N = :self_propelled | :tethered | number,
+                       U, regime = :self_propelled | :driven, Fa, c_P, Fx1,
+                       n, ell, Nz, ooa)
+solve_harmonic(p; keep_system = false) -> MovingRaftResult   # first-order fields and thrusts at speed p.U
+solve_steady(p) -> SteadyResult                              # mean draught and steady forces
+moving_raft_solve(p; U = nothing) -> MovingRaftSolution      # surge, friction and mean balance
 ```
 
-With `U` given the solve is at fixed mean speed (steps 2 to 6). With `U = nothing` the speed
-is the stable root of the mean balance (step 7). The result holds the steady fields
-`phi_s, eta_s`, the harmonic fields `phi, eta, M, p`, the surge `U1, N1`, and the mean forces
-`F_T, F_t2, F_n2, W, D, F_a`, plus the power split `P_motor, P_rad, P_visc, P_beam, P_drag`.
+With `U` given the solve is at fixed mean speed. With `U = nothing` the speed is the root of the
+mean balance (self-propelled) or `U0 + Delta U` (driven). `power_balance` returns the motor
+power, the structural loss and the energy flux through planes outside the contact lines.
+
+## Discretisation notes
+
+* The kinematic condition is applied to `eta` directly, `(i omega - U d + ... ) eta = phi_z`,
+  from the inflow end, with the viscous term `-2 nu d^2`. A two-point exponential march for the
+  inverse Doppler operator has a unit-modulus symbol zero at grid scale and produces a spurious
+  neutral mode, so it is kept only as a diagnostic.
+* At the inflow end the surface node carries the product condition on `eta` for the outgoing
+  waves. The steady problem imposes `eta_s = 0` at both ends and a gauge on `phi_s`.
+* The closure is verified only for one outgoing root per side and, for the steady problem,
+  `|U| < c_min`. Other cases raise an error.
 
 ## Build order
 
-1. Fixed `U`, rigid-free limit, no steady problem: reproduces v1 as `U -> 0` (test 2).
-2. Harmonic problem at `U != 0` with the causal inverse and the viscous product condition.
-3. Steady problem, case (i) of the derivation only (`|U| < c_min`).
+1. Fixed `U`, no steady problem: reproduces v1 as `U -> 0`.
+2. Harmonic problem at `U != 0`.
+3. Steady problem, case `|U| < c_min` only.
 4. Surge step, mean forces, self-propelled root.
-
-Regions where the closure is not established (two or more outgoing roots per side; steady
-problem above `c_min`) raise an error instead of returning a result.
 
 ## Test battery
 
@@ -52,7 +63,7 @@ measured values once the solver exists; they are never loosened silently.
 | 4 | Mirror covariance | `(xi, U, loads) -> (-xi, -U, mirrored)`; symmetric case at `U = 0` has zero thrust |
 | 5 | Energy balance | `P_motor = P_rad + P_visc + P_beam + P_drag`, converging as `nu -> 0` |
 | 6 | Thrust identity | end-term thrust equals the direct momentum-flux integral |
-| 7 | Momentum conservation | internal motor, no drag, no `F_a`: mean horizontal force is zero |
+| 7 | Internal motor | lab-vertical load: the tangential reaction cancels the load term of the thrust |
 | 8 | Rigid-raft limit | `EI -> infinity` matches rigid heave and pitch with stiffness `rho g d L` |
 | 9 | Hydrostatics | `omega -> 0` gives Archimedes and the weight couple |
 | 10 | Far-field waves | measured wavenumbers match the viscous-corrected roots, error `O(nu)` |
@@ -65,3 +76,9 @@ measured values once the solver exists; they are never loosened silently.
 | 17 | Drag validation (optional) | Pucci, Ho and Harris drag data; validates the drag law only |
 
 Tests 8, 9, 14, 15 and 16 need no wave field and are built first.
+
+Further checks added with the solver: static equilibrium has no horizontal force (fourth-order
+convergence), the steady drag below `c_min` is proportional to `nu`, the harmonic solution
+converges in `n` at `U != 0`, and the mean-balance driver finds the speed root in both regimes.
+Energy balance holds to 3% at `U = 0` (Nz = 60) and to 8% at `|U| = 0.02 m/s`, where a flux term of
+order `U/c_g` is not included.

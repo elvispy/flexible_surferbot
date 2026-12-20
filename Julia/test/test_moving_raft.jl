@@ -6,27 +6,199 @@ using QuadGK: quadgk
 # Every entry is @test_broken until the solver exists: an undefined name counts as broken, and
 # an entry that starts to pass errors, which forces the placeholder to be replaced by a real test.
 
-const _TESTS = [
-    "null: no loads gives zero response and U = 0",
-    "tethered limit: U -> 0 reproduces flexible_solver",
-    "Doppler consistency of free waves",
-    "mirror covariance and zero thrust for a symmetric raft at U = 0",
-    "energy balance and nu -> 0 convergence",
-    "thrust identity against the momentum-flux integral",
-    "internal motor: zero mean horizontal force",
-    "rigid-raft limit (EI -> infinity)",
-    "hydrostatic limit (omega -> 0)",
-    "far-field wavenumbers match viscous-corrected roots",
-    "independence of the truncation ell",
-    "scaling: linear response, quadratic mean thrust",
-    "motor orbit limits and rotation reversal",
-]
+# Solver-level battery. CI-sized grids: the horizontal resolution (about 8 nodes per wavelength
+# at n = 81) controls the error of thrust-like quadratic quantities, so n = 81 is the floor
+# where thrust is quoted to 1%; field quantities converge faster.
+using LinearAlgebra: norm
+using Statistics: mean, std
+
+const _OM = 2pi * 20
+_P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0, omega = _OM,
+    motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = 0.01), nu = 1e-6, N = :self_propelled, kw...)
 
 @testset "Moving raft battery" begin
-    for name in _TESTS
-        @testset "$name" begin
-            @test_broken Surferbot.moving_raft_solve(Surferbot.MovingRaftParams()) isa Any
+    @testset "null: no loads gives zero response" begin
+        p = _P(motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.0))
+        h = Surferbot.solve_harmonic(p)
+        @test maximum(abs, h.eta) == 0
+        @test h.F_T == 0
+        @test_throws ErrorException Surferbot.solve_steady(_P(U = 0.5))     # |U| above c_min: out of scope (A15)
+    end
+
+    @testset "tethered limit: U -> 0 reproduces flexible_solver" begin
+        p = Surferbot.MovingRaftParams(n = 41, Nz = 30, H = 0.02, ell = 3.0, omega = _OM, N = :tethered, nu = 1e-6,
+            motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = 0.01))
+        r = Surferbot.solve_harmonic(p)
+        v = Surferbot.flexible_solver(Surferbot.FlexibleParams(omega = _OM, nu = 1e-6, motor_position = 0.01,
+            motor_force = 1e-3, forcing_width = 0.01, domain_depth = 0.02, L_domain = 0.3, n = 41, Nz = 30, ooa = 4,
+            align_raft_edges = true, grid = :legacy))
+        ev = v.eta[Bool.(v.metadata.args.x_contact)]
+        @test norm(r.eta[r.raft] - ev) / norm(ev) < 1e-3           # measured 3.2e-4
+        # v1 thrust omits the motor load, i.e. it is the pressure-only force of a lab-vertical motor
+        @test abs(r.F_T_pressure - v.thrust) / abs(v.thrust) < 0.03  # measured 1.3%
+    end
+
+    @testset "Doppler consistency of free waves" begin
+        for U in (0.0, 0.02, -0.02)
+            h = Surferbot.solve_harmonic(_P(U = U, n = 41))
+            k_R, k_L = real(h.kR[1]), real(h.kL[1])
+            g, sg, rho = 9.81, 72.2e-3, 1000.0
+            Om2(k) = (g * abs(k) + sg / rho * abs(k)^3) * tanh(abs(k) * 0.02)
+            # phase exp(i(w t + k xi)): the Doppler-shifted frequency is w - U k
+            @test (_OM - U * k_R)^2 ≈ Om2(k_R) rtol = 1e-2
+            @test (_OM - U * k_L)^2 ≈ Om2(k_L) rtol = 1e-2
+            @test k_R < 0 < k_L
         end
+        hp = Surferbot.solve_harmonic(_P(U = 0.02, n = 41))
+        h0 = Surferbot.solve_harmonic(_P(U = 0.0, n = 41))
+        @test abs(real(hp.kR[1])) > abs(real(h0.kR[1])) > 0        # shorter waves ahead of the raft
+        @test abs(real(hp.kL[1])) < abs(real(h0.kL[1]))            # longer waves behind it
+    end
+
+    @testset "mirror covariance and symmetric raft at U = 0" begin
+        hp = Surferbot.solve_harmonic(_P(U = 0.02))
+        hm = Surferbot.solve_harmonic(_P(U = -0.02, motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = -0.01)))
+        @test abs(hp.F_T + hm.F_T) < 1e-9 * abs(hp.F_T)
+        @test norm(hp.eta[hp.raft] - reverse(hm.eta[hm.raft])) < 1e-9 * norm(hp.eta[hp.raft])
+        hc = Surferbot.solve_harmonic(_P(U = 0.0, motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = 0.0)))
+        @test abs(hc.F_T) < 1e-6 * abs(hp.F_T)                    # centred normal load: no net thrust
+    end
+
+    @testset "energy balance: motor power = beam loss + radiated flux" begin
+        # P_motor - P_beam - U F_T = J_R - J_L; U = 0 error is the Nz, n resolution error (measured 7% -> 1.5%).
+        errs = Float64[]
+        for (n, Nz) in ((41, 24), (81, 60))
+            p = _P(n = n, Nz = Nz, Cv = 1e-4, nu = 1e-9)
+            h = Surferbot.solve_harmonic(p; keep_system = true)
+            pb = Surferbot.power_balance(h, p; offset = 4)
+            push!(errs, abs((pb.J_R - pb.J_L) / (pb.P_motor - pb.P_beam) - 1))
+            @test pb.J_R > 0 > pb.J_L                               # radiation leaves on both sides
+        end
+        @test errs[1] < 0.09 && errs[2] < 0.03 && errs[2] < errs[1]
+        for U in (0.02, -0.02)
+            p = _P(U = U, n = 81, Nz = 60, Cv = 1e-4, nu = 1e-9)
+            h = Surferbot.solve_harmonic(p; keep_system = true)
+            pb = Surferbot.power_balance(h, p; offset = 4)
+            # converged offset 5.6% at |U| = 0.02 (U/c_g ~ 5%), against 1.5% at U = 0: the flux J lacks an
+            # O(U/c_g) wave-momentum term; the balance is quoted to 8% for U != 0
+            @test (pb.J_R - pb.J_L) / (pb.P_motor - pb.P_beam - U * h.F_T) ≈ 1 rtol = 0.08
+        end
+    end
+
+    @testset "thrust identity against the momentum-flux integral" begin
+        for U in (0.0, 0.02)
+            h = Surferbot.solve_harmonic(_P(U = U))
+            @test h.F_T ≈ h.F_T_direct rtol = 3e-3                  # measured 6e-4 to 1.2e-3
+        end
+    end
+
+    @testset "internal motor: lab-vertical load cancels the tangential reaction" begin
+        mk(v) = _P(motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = 0.01, vertical = v))
+        h, hf = Surferbot.solve_harmonic(mk(true)), Surferbot.solve_harmonic(mk(false))
+        @test abs(h.F_t2) > 0.5 * abs(h.F_T)                        # the reaction is not negligible ...
+        @test h.F_T ≈ h.F_T_pressure rtol = 3e-3                    # ... and it cancels the load term exactly
+        @test hf.F_t2 == 0
+        @test abs(hf.F_T - hf.F_T_pressure) > 1e-2 * abs(hf.F_T_pressure)   # a body-normal load does not
+        @test h.F_T_pressure ≈ hf.F_T_pressure rtol = 1e-12        # same fluid problem
+    end
+
+    @testset "rigid-raft limit (EI -> infinity)" begin
+        h = Surferbot.solve_harmonic(_P(EI = 1e3 * 3.0e9 * 3e-2 * 9e-4^3 / 12))
+        e, x = h.eta[h.raft], h.xi[h.raft]
+        A = [ones(length(x)) x]
+        @test norm(e - A * (A \ e)) < 1e-4 * norm(e)               # heave and pitch only (measured 2e-6)
+    end
+
+    @testset "hydrostatic limit (omega -> 0)" begin
+        h = Surferbot.solve_harmonic(_P(omega = 2pi * 0.02, EI = 1e3 * 3.0e9 * 3e-2 * 9e-4^3 / 12,
+            motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = 0.0)))
+        ratio = mean(h.eta[h.raft]) / (1e-3 / (1000 * 9.81 * 0.03 * 0.05))   # F / (rho g d L), downward load
+        @test -1.05 < real(ratio) < -0.85                          # meniscus stiffens it (measured -0.90)
+        @test abs(imag(ratio)) < 0.02
+    end
+
+    @testset "far-field wavenumber matches the viscous-corrected root" begin
+        h = Surferbot.solve_harmonic(_P(ell = 4.0))
+        i0 = last(h.raft)
+        ks = [angle(h.eta[j + 1] / h.eta[j]) / (h.xi[j + 1] - h.xi[j]) for j in (i0 + 8):(i0 + 30)]
+        @test mean(ks) ≈ real(h.kR[1]) rtol = 0.03                 # measured 0.8%
+    end
+
+    @testset "independence of the truncation ell" begin
+        ha, hb = Surferbot.solve_harmonic(_P(ell = 1.5)), Surferbot.solve_harmonic(_P(ell = 4.0))
+        @test norm(ha.eta[ha.raft] - hb.eta[hb.raft]) < 1e-3 * norm(hb.eta[hb.raft])   # measured 2e-4
+        @test ha.F_T ≈ hb.F_T rtol = 1e-2                                               # measured 0.2%
+    end
+
+    @testset "scaling: linear response, quadratic mean thrust" begin
+        h1 = Surferbot.solve_harmonic(_P(U = 0.01))
+        h2 = Surferbot.solve_harmonic(_P(U = 0.01, motor = Surferbot.PointMotor(Fn = 2e-3 + 0im, xi_m = 0.01)))
+        @test norm(h2.eta - 2h1.eta) < 1e-9 * norm(h2.eta)
+        @test h2.F_T ≈ 4h1.F_T rtol = 1e-9
+    end
+
+    @testset "motor orbit limits and rotation reversal" begin
+        orb(st) = Surferbot.Orbit(m_p = 1e-3, xi_m = 0.0, s_n = 2e-3 + 0im, s_t = st)
+        ho = Surferbot.solve_harmonic(_P(motor = orb(1e-3im)))
+        hr = Surferbot.solve_harmonic(_P(motor = orb(-1e-3im)))
+        h0 = Surferbot.solve_harmonic(_P(motor = orb(0.0im)))
+        @test ho.F_T ≈ -hr.F_T rtol = 1e-8                          # reversing the rotation reverses the thrust
+        @test abs(h0.F_T) < 1e-6 * abs(ho.F_T)                      # purely normal centred orbit: no thrust
+        pm = _P(motor = Surferbot.PointMotor(Fn = -1e-3 * _OM^2 * 2e-3 + 0im, xi_m = 0.0, m_p = 1e-3))
+        hp = Surferbot.solve_harmonic(pm)
+        @test norm(h0.eta - hp.eta) < 1e-10 * norm(hp.eta)           # s_t = 0 equals a normal point load
+    end
+
+    @testset "steady problem" begin
+        s0 = Surferbot.solve_steady(_P(U = 0.0, lambda = 0.052))
+        s1 = Surferbot.solve_steady(_P(U = 0.02, lambda = 0.052))
+        weight = 0.052 * 0.05 * 9.81
+        @test abs(s0.vertical_residual) < 1e-5 * weight             # measured 1.4e-7
+        @test abs(s1.vertical_residual) < 2e-3 * weight             # measured 5e-4 (finite-difference error)
+        @test all(abs.(s1.eta[[1, end]]) .< 1e-4)                      # draught decays away from the raft
+    end
+
+    @testset "steady drag vanishes with viscosity (d'Alembert below c_min)" begin
+        f(nu) = (s = Surferbot.solve_steady(_P(U = 0.02, nu = nu, n = 61, Nz = 24, lambda = 0.052,
+                    motor = Surferbot.PointMotor(Fn = 0.0im))); s.F_s + s.W)
+        f6, f7 = f(1e-6), f(1e-7)
+        @test f6 < 0 && f7 < 0                                      # a drag
+        @test f6 / f7 ≈ 10 rtol = 0.03                              # proportional to nu (measured 9.997)
+        @test abs(f6) < 1e-4 * 0.052 * 0.05 * 9.81                  # and tiny against the weight
+    end
+
+    @testset "static equilibrium: no net horizontal force, fourth-order convergence" begin
+        f(n) = (s = Surferbot.solve_steady(_P(U = 0.0, n = n, Nz = 12, lambda = 0.052,
+                    motor = Surferbot.Orbit(m_p = 1e-3, xi_m = 0.01, s_n = 2e-3 + 0im, s_t = 1e-3im)));
+                (abs(s.F_s + s.W), abs(s.W)))
+        (e1, w1), (e2, _) = f(41), f(81)
+        @test e1 < 2e-2 * w1                                        # measured 1e-2
+        @test e2 < 0.2 * e1                                         # measured 0.08
+    end
+
+    @testset "convergence in n at U != 0" begin
+        r(n) = (h = Surferbot.solve_harmonic(_P(U = 0.02, n = n, Nz = 12, ell = 1.2));
+                (abs(h.eta[(first(h.raft) + last(h.raft)) ÷ 2]), h.F_T, maximum(abs, h.eta[1:(length(h.eta) ÷ 6)])))
+        a, b, c = r(61), r(101), r(141)
+        @test a[1] ≈ c[1] rtol = 5e-3
+        @test a[2] ≈ c[2] rtol = 2e-2                               # measured 0.8%
+        @test b[2] ≈ c[2] rtol = 1e-2
+        @test c[3] < 5 * c[1]                                       # no grid-scale field behind the raft
+    end
+
+    @testset "mean-balance driver" begin
+        mk(; kw...) = _P(; n = 41, Nz = 20, lambda = 0.052, motor = Surferbot.PointMotor(Fn = 0.0im), kw...)
+        r = Surferbot.moving_raft_solve(mk(); U = 0.01)
+        @test r.balance ≈ r.steady.F_s + r.W + r.harmonic.F_T - r.D_mean
+        @test isfinite(r.D_mean) && r.D_mean > 0
+        rd = Surferbot.moving_raft_solve(mk(regime = :driven, Fa = 1e-4))
+        @test 0.07 < rd.U < 0.08                                    # balance changes sign near 0.0765
+        # self-propelled root: the orbit pushes the raft toward -x (negative harmonic thrust)
+        po = mk(motor = Surferbot.Orbit(m_p = 1e-3, xi_m = 0.01, s_n = 2e-3 + 0im, s_t = 1e-3im))
+        b0 = Surferbot.moving_raft_solve(po; U = 0.0)
+        rs = Surferbot.moving_raft_solve(po; tol = 0.1)
+        @test -0.14 < rs.U < 0                                      # below c_min = 0.14 m/s
+        @test abs(rs.balance) < 0.05 * abs(b0.balance)
     end
 end
 
