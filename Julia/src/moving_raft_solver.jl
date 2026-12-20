@@ -81,8 +81,8 @@ end
 
 # ---------------------------------------------------------------- dispersion relation
 
-"Real roots of `1 = U k + s Omega(|k|)`, `s = +-1`, with the branch slope (units rho = L = omega = 1)."
-function _real_roots(U, g, sigma, H)
+"Real roots of `w = U k + s Omega(|k|)` (`w = 1` by default; `w = 0` for the steady pattern), `s = +-1`, with the branch slope (units rho = L = omega = 1)."
+function _real_roots(U, g, sigma, H; w = 1.0)
     Om(k) = sqrt((g * abs(k) + sigma * abs(k)^3) * tanh(abs(k) * H))
     dOm(k) = ForwardDiff.derivative(Om, k)
     wb(k, s) = U * k + s * Om(k)
@@ -95,7 +95,7 @@ function _real_roots(U, g, sigma, H)
     ks = vcat(-reverse(pos), pos)
     roots = Tuple{Float64,Float64}[]
     for s in (+1, -1)
-        f(k) = wb(k, s) - 1.0
+        f(k) = wb(k, s) - w
         for i in 1:(length(ks) - 1)
             a, b = ks[i], ks[i + 1]
             fa, fb = f(a), f(b)
@@ -118,8 +118,8 @@ end
 Viscous-corrected outgoing wavenumbers `(kR, kL)` kept at the right (`omega_b' < 0`) and left
 (`omega_b' > 0`) ends, for `e^{i(t + k xi)}`, in units `rho = L = omega = 1`.
 """
-function outgoing_roots(U, g, sigma, nu, H)
-    roots = _real_roots(U, g, sigma, H)
+function outgoing_roots(U, g, sigma, nu, H; w = 1.0)
+    roots = _real_roots(U, g, sigma, H; w = w)
     corr(k, s) = k - 2im * nu * k^2 / s
     kR = [corr(k, s) for (k, s) in roots if s < 0]
     kL = [corr(k, s) for (k, s) in roots if s > 0]
@@ -277,10 +277,18 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
     (; g, sigma, nu, H, U, d) = nd
     ooa, n = p.ooa, p.n
     isodd(n) || throw(ArgumentError("n must be odd so that the raft edges are grid nodes"))
+    wavy = false
     if steady
-        abs(U) < _cmin(g, sigma, H) || error("steady problem: |U| >= c_min is outside the verified range (A15)")
         U == 0 && error("assemble_harmonic(steady = true) needs U != 0; use solve_static for U = 0")
-        kR = kL = ComplexF64[]
+        if abs(U) < _cmin(g, sigma, H)
+            kR = kL = ComplexF64[]
+        else
+            abs(U) < sqrt(g * H) || error("steady problem: |U| >= sqrt(g H) (long-wave critical speed) is not supported")
+            # steady wave pattern: a +-k pair (the field is real) of capillary waves upstream and of gravity waves downstream
+            kR, kL = outgoing_roots(U, g, sigma, nu, H; w = 0.0)
+            (length(kR) == 2 && length(kL) == 2) || error("steady problem: expected one +-k pair of steady waves on each side")
+            wavy = true
+        end
     else
         kR, kL = outgoing_roots(U, g, sigma, nu, H)
         (isempty(kR) || isempty(kL)) && error("no outgoing wave on one side: outside the verified range")
@@ -374,12 +382,12 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         out_edge = U > 0 ? 1 : Nx
         if steady && ix == out_edge && iz == Nz - 1
             add!(row, ph(1, 1), 1.0)       # gauge phi_s(-ell, -H) = 0 replaces one (dependent) Neumann row
-        elseif steady && ix == out_edge && iz == Nz - 2
+        elseif steady && !wavy && ix == out_edge && iz == Nz - 2
             add!(row, ie(out_edge), 1.0)   # eta_s = 0 at the outflow end; with the Neumann rows it is a flux balance
         elseif ix == 1
-            radiation!(ix, iz, steady ? [0.0] : ksL, :left)
+            radiation!(ix, iz, steady ? vcat(0.0, ksL) : ksL, :left)
         elseif ix == Nx
-            radiation!(ix, iz, steady ? [0.0] : ksR, :right)
+            radiation!(ix, iz, steady ? vcat(0.0, ksR) : ksR, :right)
         elseif iz == 1
             add!(row, pz(ix, iz), 1.0)
         elseif iz < Nz
@@ -451,12 +459,12 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         step = U > 0 ? -1 : 1              # marching direction, from the inflow end
         for ix in 1:Nx
             if ix == inflow
-                if steady
+                if steady && !wavy
                     add!(iu(ix), iu(ix), 1.0)         # eta_s = 0 at the inflow end
                 else
                     # product condition on eta at the inflow end: the fluid that enters carries only
                     # the outgoing waves (a frozen-pattern component would violate it)
-                    c = _polycoef(U > 0 ? kR : kL)
+                    c = _polycoef(steady ? vcat(0.0, U > 0 ? kR : kL) : (U > 0 ? kR : kL))
                     side = U > 0 ? :right : :left
                     for q in 0:(length(c) - 1)
                         s_ = q + ooa

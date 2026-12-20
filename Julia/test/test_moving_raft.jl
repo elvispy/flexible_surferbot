@@ -326,3 +326,36 @@ end
     @test abs(f1[1] - f1[3]) > 0.02 * abs(f1[1])    # the extrapolation is a real correction, not a no-op
     @test f1[1] * f1[3] > 0 && abs(f1[1]) > abs(f1[3]) > abs(f1[2])   # monotone sequence at this speed
 end
+
+@testset "Moving raft: steady wave pattern above c_min (case ii)" begin
+    # |U| between c_min = 0.2307 and sqrt(g H) = 0.443: capillary pair upstream, gravity pair downstream
+    U = 0.26
+    mk(ell) = _P(U = U, n = 81, Nz = 24, ell = ell, lambda = 0.052, Cv = 1e-4)
+    L = 0.05
+    roots = Surferbot._real_roots(U / (_OM * L), 9.81 / (_OM^2 * L), 0.072e-3 / (_OM^2 * L^3), 0.02 / L; w = 0.0)
+    kc = maximum(abs(k) for (k, _) in roots) / L
+    kg = minimum(abs(k) for (k, _) in roots) / L
+    function fit(x, e, k, lo, hi)
+        m = (x .>= lo) .& (x .<= hi)
+        X = hcat(cos.(k .* x[m]), sin.(k .* x[m]), ones(sum(m)))
+        c = X \ e[m]
+        return hypot(c[1], c[2]), norm(X * c - e[m]) / norm(e[m] .- sum(e[m]) / sum(m))
+    end
+    res = map((3.0, 5.0)) do ell
+        s = Surferbot.solve_steady(mk(ell); keep_system = true)
+        x, e = s.xi, s.eta
+        iL, iR = first(s.raft), last(s.raft)
+        up = fit(x, e, kc, x[iR] + 0.3L, x[iR] + 1.0L)       # upstream: capillary wave
+        dn = fit(x, e, kg, x[iL] - 1.5L, x[iL] - 0.3L)       # downstream: gravity wave
+        (s, up, dn)
+    end
+    (s3, up3, dn3), (s5, up5, dn5) = res
+    @test dn3[2] < 0.15 && dn5[2] < 0.15         # the downstream elevation is a single gravity wave of wavenumber k_g
+    @test up3[2] < 0.35 && up5[2] < 0.35         # upstream: capillary wave (damped by viscosity, hence the looser fit)
+    @test dn3[1] ≈ dn5[1] rtol = 5e-2            # independent of the domain length
+    @test up3[1] ≈ up5[1] rtol = 5e-2
+    @test s3.F_s + s3.W < 0 && s5.F_s + s5.W < 0   # a wave resistance: the steady force opposes the motion
+    # no waves below c_min: the same configuration at U = 0.02 has no pattern (resistance proportional to nu)
+    s_lo = Surferbot.solve_steady(mk(3.0) |> p -> Surferbot.MovingRaftParams(; (k => getfield(p, k) for k in fieldnames(typeof(p)))..., U = 0.02))
+    @test abs(s_lo.F_s + s_lo.W) < 0.05 * abs(s3.F_s + s3.W)
+end

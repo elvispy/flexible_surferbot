@@ -41,7 +41,7 @@ power, the structural loss and the energy flux through planes outside the contac
 * At the inflow end the surface node carries the product condition on `eta` for the outgoing
   waves. The steady problem imposes `eta_s = 0` at both ends and a gauge on `phi_s`.
 * The closure is verified only for one outgoing root per side and, for the steady problem,
-  `|U| < c_min`. Other cases raise an error.
+  `|U| < c_min` and case (ii). Other cases raise an error.
 
 * `sponge` and `sponge_start` add absorbing layers (`i omega -> i omega + gamma(xi)`, cubic ramp) in
   the surface conditions. They make the closure independent of the number of outgoing roots; in
@@ -92,6 +92,10 @@ Energy balance holds to 3% at `U = 0` (Nz = 60) and to 4% up to `|U| = 0.3 c_min
 included. With the automatic vertical grading the ratio is within 1% of 1 at 0.9 `c_min` (n = 121 and 181); the
 mean thrust converges at first order in `n` (about 10% error at 80 raft intervals at 0.3 `c_min`), so
 `extrapolated_thrust` combines two grids by Richardson extrapolation, and the solver warns above
-0.2 `c_min`. The steady problem above `c_min` (radiated steady waves) is not implemented: an attempt with
-a `+-k` pair closure on each side gave a drag that did not match the radiated wave power and did not
-converge in `n`, so it raises an error.
+0.2 `c_min`. The steady problem above `c_min` (case (ii), `c_min < |U| < sqrt(g H)`) closes each side with
+`d/dxi (d^2/dxi^2 + k^2)` for the `+-k` pair of steady waves (capillary upstream, gravity downstream). The
+far-field elevation is a single wave of the expected wavenumber, independent of the domain length to
+5%, and the force is resistive. The drag from the pressure integral on the raft does not converge in `n`
+(it grows from 1.8e-3 N at 60 raft intervals to 5.2e-3 N at 200), because the contact lines carry the
+same weak singularity as the thrust, while the radiated wave power `P/U` moves from 2.0e-3 to 3.0e-3 N
+over the same range; use `P/U` from the far-field amplitudes as the wave resistance.
