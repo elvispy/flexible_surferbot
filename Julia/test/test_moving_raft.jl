@@ -509,7 +509,7 @@ end
     @test Fa ≈ Fb rtol = 1e-3                         # independent of the position of the planes
 end
 
-@testset "Moving raft: mean second-order tilt (A12), U = 0" begin
+@testset "Moving raft: mean second-order tilt (A12)" begin
     om = _OM
     mk(; xm = 0.01, Fn = 1e-3 + 0im, H = 0.004) =
         _P(U = 0.0, n = 81, Nz = 40, H = H, ell = 3.0, nu = 1e-9, Cv = 1e-4,
@@ -531,5 +531,16 @@ end
     @test m2.W2 ≈ 4 * m1.W2 rtol = 1e-6
     # size relative to the thrust it corrects
     @test 0 < abs(m1.W2) < 0.5 * abs(Surferbot.solve_harmonic(mk()).F_T)
+
+    # U != 0 (below c_min): mean flow and Doppler terms enter through the steady operator
+    mku(U, xm) = Surferbot.mean_tilt(_P(U = U, n = 61, Nz = 24, motor = PointMotor(Fn = 1e-3 + 0im, xi_m = xm)))
+    w0 = Surferbot.mean_tilt(_P(U = 0.0, n = 61, Nz = 24)).W2
+    wU = mku(0.001, 0.01).W2
+    @test wU ≈ w0 rtol = 5e-2                          # continuity as U -> 0 (measured 3.4% at U/c_min = 0.4%)
+    @test mku(-0.01, -0.01).W2 ≈ -mku(0.01, 0.01).W2 rtol = 1e-6   # mirror: (U, xi_m) -> (-U, -xi_m)
+    @test abs(mku(0.01, 0.0).W2) < 0.1 * abs(mku(0.01, 0.01).W2)   # a centred drive tilts the raft only through U
+    # the balance picks W2 up
+    pb = _P(U = 0.02, n = 61, Nz = 24)
+    @test Surferbot.evaluate_balance(pb; mean_tilt = true).W - Surferbot.evaluate_balance(pb).W ≈ Surferbot.mean_tilt(pb).W2 rtol = 1e-6
 end
 

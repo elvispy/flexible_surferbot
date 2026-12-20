@@ -272,7 +272,7 @@ Sparse system of the harmonic problem, in units `rho = L = omega = 1`. Unknowns:
 on the grid, `u`, `w`, `eta` on the surface (`eta = u + W`, with `u = G phi_z` and
 `W = 2 nu G d_xixi u`, `G` the causal inverse of `i - U d_xi`) and `M` on the raft.
 """
-function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
+function assemble_harmonic(p::MovingRaftParams; steady::Bool = false, mean = nothing)
     nd = nondim(p)
     (; g, sigma, nu, H, U, d) = nd
     ooa, n = p.ooa, p.n
@@ -410,6 +410,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
             add!(row, ie(ix), g)
             cs, vs = findnz(Df2[ix, :])
             for (c, v) in zip(cs, vs); add!(row, ie(c), -sigma * v); end
+            isnothing(mean) || (b[row] = -mean.Q[ix])
         elseif iL < ix < iR
             j = ix - iL + 1
             # -lam eta + M'' - N eta'' + d (K phi + g eta) = -f - chi'
@@ -421,7 +422,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
             end
             cs, vs = findnz(Kr[ix, :])
             for (c, v) in zip(cs, vs); add!(row, topcols(c), d * v); end
-            b[row] = steady ? -lam[j] * g : -fvec[j] - chi_x[j]
+            b[row] = isnothing(mean) ? (steady ? -lam[j] * g : -fvec[j] - chi_x[j]) : -d * mean.Q[ix] + mean.R[j]
         end
     end
     # shear conditions at the contact nodes: M_xi - N eta_xi(raft) + chi + sigma d eta_xi(outer) = 0
@@ -523,6 +524,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
             else
                 add!(ie(ix), ie(ix), 1.0); add!(ie(ix), iu(ix), -1.0)   # u = eta at the inflow node
             end
+            (isnothing(mean) || ix == inflow) || (b[ie(ix)] = -mean.K[ix])
             ix == inflow || (add!(iw(ix), iw(ix), 1.0); add!(iw(ix), ie(ix), -1.0); add!(iw(ix), iu(ix), 1.0))
         end
     else
@@ -878,7 +880,6 @@ solution:
 Returns `(xi, eta2, raft, W2, Q)`.
 """
 function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = true)) where {T}
-    p.U == 0 || error("mean_tilt is implemented for U = 0")
     ooa, w, rho, g, sg, d, L = p.ooa, p.omega, p.rho, p.g, p.sigma, p.d, p.L
     xi = h.xi; Nx = length(xi); raft = h.raft; iL, iR = first(raft), last(raft); nr = length(raft)
     xr = xi[raft]; wr = _trapw(xr)
@@ -886,7 +887,9 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
     # ---- Bernoulli forcing at the surface
     phit = h.phi[end, :]; phiz = h.phi_z[end, :]
     phix = D1 * phit
-    Q = 0.25 .* (abs2.(phix) .+ abs2.(phiz)) .+ 0.5 .* real.(h.eta .* conj.(im * w .* phiz))
+    U = p.U
+    phizx = D1 * phiz
+    Q = 0.25 .* (abs2.(phix) .+ abs2.(phiz)) .+ 0.5 .* real.(h.eta .* conj.(im * w .* phiz .- U .* phizx))
     # ---- first-order raft quantities
     e = h.eta[raft]
     Dr1, Dr2 = _D(xr, 1, ooa), _D(xr, 2, ooa)
@@ -896,7 +899,8 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
     lam = (p.lambda isa AbstractVector ? p.lambda : fill(p.lambda, nr)) .+ mot.m_p .* gl
     Ft1 = mot isa Orbit ? mot.m_p * w^2 * mot.s_t : mot.Ft
     pitch = g * sum(wr .* lam .* e1)
-    U1 = surge_U1(p.Fx1, Ft1, pitch, w, sum(wr .* lam), 0.0)
+    Dp = U == 0 ? 0.0 : blasius_dD(U; rho = rho, nu = p.nu, d = d, L = L, alpha = p.c_P)
+    U1 = surge_U1(p.Fx1, Ft1, pitch, w, sum(wr .* lam), Dp)
     fx = fill(p.Fx1 / L, nr)
     ft = Ft1 .* gl
     integrand = im * w .* lam .* U1 .+ g .* lam .* e1 .- fx .- ft
@@ -916,6 +920,29 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
         chi .= (0.5 * mot.m_p * g * real(mot.s_n * conj(th))) .* gl
     end
     dchi = Dr1 * chi
+    if U != 0
+        abs(U) < _cmin(g, sg / rho, -h.z[1]) || error("mean_tilt: |U| must be below c_min")
+        # kinematic source K = <phi_x eta_x> + <eta phi_xx>, with the piecewise slope of eta (slope jumps at the contact lines)
+        Lf, Rf = 1:iL, iR:Nx
+        Pe = _embed(_D(xi[Lf], 1, ooa), collect(Lf), 1:(iL - 1), Nx) + _embed(_D(xi[Rf], 1, ooa), collect(Rf), (iR + 1):Nx, Nx) +
+             _embed(_D(xr, 1, ooa), collect(raft), (iL + 1):(iR - 1), Nx)
+        Pe = Matrix(Pe)
+        Pe[iL, :] .= 0.5 .* (_embed(_D(xr, 1, ooa), collect(raft), iL:iL, Nx)[iL, :] .+ _embed(_D(xi[Lf], 1, ooa), collect(Lf), iL:iL, Nx)[iL, :])
+        Pe[iR, :] .= 0.5 .* (_embed(_D(xr, 1, ooa), collect(raft), iR:iR, Nx)[iR, :] .+ _embed(_D(xi[Rf], 1, ooa), collect(Rf), iR:iR, Nx)[iR, :])
+        etax = Pe * h.eta
+        phixx = _D(xi, 2, ooa) * phit
+        Kk = 0.5 .* real.(phix .* conj.(etax)) .+ 0.5 .* real.(h.eta .* conj.(phixx))
+        # nondimensional sources (rho = L = omega = 1)
+        Rn = (R2 .+ Fn2 .- dchi) ./ (rho * w^2 * L^3)
+        src = (Q = Q ./ (w^2 * L^2), K = Kk ./ (w * L), R = Rn)
+        sys = assemble_harmonic(p; steady = true, mean = src)
+        x = real.(sys.A \ sys.b)
+        etan = x[(2 * sys.NP + 2Nx + 1):(2 * sys.NP + 3Nx)]
+        eta2 = etan .* L
+        slope = Dr1 * eta2[raft]
+        W2 = -g * sum(wr .* lam .* slope)
+        return (xi = xi, eta2 = eta2, raft = raft, W2 = W2, Q = Q, R2 = R2, slope = slope)
+    end
     N0 = p.N === :self_propelled ? sg * d : p.N === :tethered ? 0.0 : Float64(p.N)
     EI = p.EI isa AbstractVector ? p.EI : fill(p.EI, nr)
     Ti = Int[]; Tj = Int[]; Tv = Float64[]
@@ -962,6 +989,8 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
     W2 = -g * sum(wr .* lam .* slope)
     return (xi = xi, eta2 = eta2, raft = raft, W2 = W2, Q = Q, R2 = R2, slope = slope)
 end
+
+const _mean_tilt_fn = mean_tilt   # `evaluate_balance` has a keyword of the same name
 
 # ---------------------------------------------------------------- full model
 
@@ -1046,7 +1075,7 @@ function evaluate_balance(p::MovingRaftParams{T}; extrapolate::Bool = false, mea
     # extrapolate: the harmonic thrust is replaced by its first-order Richardson limit (see `extrapolated_thrust`)
     FT = (extrapolate ? extrapolated_thrust(p)[1] : h.F_T) + st.F_s
     # mean_tilt: add the weight term of the mean second-order tilt (A12), implemented for U = 0
-    W = st.W + (mean_tilt ? Main.Surferbot.mean_tilt(p; h = solve_harmonic(p; keep_system = true)).W2 : 0.0)
+    W = st.W + (mean_tilt ? _mean_tilt_fn(p; h = solve_harmonic(p; keep_system = true)).W2 : 0.0)
     bal = p.Fa - Dmean + FT + W
     return MovingRaftSolution{T}(p.U, h, st, U1, pitch, FT, W, Dmean, bal)
 end

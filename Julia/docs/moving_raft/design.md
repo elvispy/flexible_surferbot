@@ -112,8 +112,11 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
 * **Mean tilt (A12).** `mean_tilt(p)` solves the time-mean second-order problem at `U = 0`: the free surface
   and the raft are forced by the Bernoulli mean `Q`, by `<R_2>` and by the mean motor reaction, and the result
   gives the weight term `W2`. Far from the raft `eta_2` equals the set-down `-omega^2 a^2 / (4 g sinh^2 kH)`.
-  `evaluate_balance(p; mean_tilt = true)` adds `W2`. For `U != 0` the mean flow and the Doppler terms of the
-  mean problem are not implemented and the option raises an error.
+  `evaluate_balance(p; mean_tilt = true)` adds `W2`. For `U != 0` below `c_min` the same sources, plus the mean
+  kinematic source `<phi_x eta_x> + <eta phi_xx>` and the Doppler term `-U <eta phi_zxi>` of the Bernoulli mean,
+  drive the steady operator, so the mean current is part of the solution. Above `c_min` the mean problem is not
+  implemented and `mean_tilt` raises an error. The U -> 0 limit of the `U != 0` branch differs from the static
+  branch by about 3% (inflow condition and contact-node stencils).
 * **Steady slopes (A3).** The steady problem is linear in the raft weight. For the reference raft of the
   manuscript (`lambda = 0.052 kg/m`) the steady slope next to the contact line is about 0.5, so the small-slope
   assumption holds only approximately; at `lambda = 0.005 kg/m` it is 0.05.
