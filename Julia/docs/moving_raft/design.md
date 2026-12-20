@@ -90,4 +90,8 @@ converges in `n` at `U != 0`, and the mean-balance driver finds the speed root i
 Energy balance holds to 3% at `U = 0` (Nz = 60) and to 4% up to `|U| = 0.3 c_min`, with the work
 `U F_T_pressure` of the pressure force on the sliding contact patch and the bulk dissipation `P_visc`
 included. With the automatic vertical grading the ratio is within 1% of 1 at 0.9 `c_min` (n = 121 and 181); the
-mean thrust still moves by 10% between those grids, and the solver warns above 0.6 `c_min`.
+mean thrust converges at first order in `n` (about 10% error at 80 raft intervals at 0.3 `c_min`), so
+`extrapolated_thrust` combines two grids by Richardson extrapolation, and the solver warns above
+0.2 `c_min`. The steady problem above `c_min` (radiated steady waves) is not implemented: an attempt with
+a `+-k` pair closure on each side gave a drag that did not match the radiated wave power and did not
+converge in `n`, so it raises an error.

@@ -316,3 +316,13 @@ end
     @test norm(h2.eta - a .* h1.eta) < 1e-9 * a * norm(h1.eta)
     @test h2.F_T ≈ h1.F_T * c * a / b^2 rtol = 1e-9
 end
+
+@testset "Moving raft: thrust extrapolation" begin
+    # the thrust converges at first order in n; Richardson pairs (61,121) and (81,161) must agree
+    mk(n) = _P(U = 0.3 * 0.2307, n = n, Nz = 16, Cv = 1e-4)
+    f1 = Surferbot.extrapolated_thrust(mk(61))
+    f2 = Surferbot.extrapolated_thrust(mk(81))
+    @test f1[1] ≈ f2[1] rtol = 3e-2
+    @test abs(f1[1] - f1[3]) > 0.02 * abs(f1[1])    # the extrapolation is a real correction, not a no-op
+    @test f1[1] * f1[3] > 0 && abs(f1[1]) > abs(f1[3]) > abs(f1[2])   # monotone sequence at this speed
+end

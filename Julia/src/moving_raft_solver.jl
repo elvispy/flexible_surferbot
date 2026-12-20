@@ -565,8 +565,8 @@ Solve the harmonic problem at the mean speed `p.U` and evaluate the mean thrust.
 """
 function solve_harmonic(p::MovingRaftParams{T}; keep_system::Bool = false) where {T}
     sys = assemble_harmonic(p)
-    if abs(sys.nd.U) > 0.6 * _cmin(sys.nd.g, sys.nd.sigma, sys.nd.H)
-        @warn "|U| > 0.6 c_min: the Doppler-compressed wave is short (a few mm); check that the mean thrust is converged in n (it moves by about 10% between 120 and 180 raft intervals at 0.9 c_min)" maxlog = 1
+    if abs(sys.nd.U) > 0.2 * _cmin(sys.nd.g, sys.nd.sigma, sys.nd.H)
+        @warn "the mean thrust converges at first order in n; use extrapolated_thrust, or check its convergence in n" maxlog = 1
     end
     x = sys.A \ sys.b
     (; Nx, Nz, NP, iL, iR, nr, nd) = sys
@@ -742,6 +742,22 @@ function solve_steady(p::MovingRaftParams{T}; keep_system::Bool = false) where {
     Fscale = rho * w^2 * L^4
     return SteadyResult{T}(p.U, sys.xi .* L, eta .* L, praft .* (rho * w^2 * L^2), M .* (rho * w^2 * L^5),
                            iL:iR, Fs * Fscale, W * Fscale, vres * Fscale, keep_system ? sys : nothing)
+end
+
+"""
+    extrapolated_thrust(p; refine = 2)
+
+Mean thrust `F_T` extrapolated to zero grid spacing. The thrust converges at first order in `n` (the
+contact lines carry a weak singularity of the potential), so the solver is run at `p.n` and at
+`refine (p.n - 1) + 1` raft nodes and the two values are combined by Richardson extrapolation of order 1.
+Returns `(F_T, F_T_coarse, F_T_fine)`.
+"""
+function extrapolated_thrust(p::MovingRaftParams{T}; refine::Integer = 2) where {T}
+    p2 = MovingRaftParams{T}(; (k => getfield(p, k) for k in fieldnames(MovingRaftParams))...,
+                             n = refine * (p.n - 1) + 1)
+    a = solve_harmonic(p).F_T
+    b = solve_harmonic(p2).F_T
+    return (b + (b - a) / (refine - 1), a, b)
 end
 
 # ---------------------------------------------------------------- full model
