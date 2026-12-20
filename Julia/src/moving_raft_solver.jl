@@ -303,7 +303,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
     nr = n
     Nz = p.Nz
     zg = p.z_growth
-    if isnothing(zg) && !steady
+    if isnothing(zg) && (!steady || wavy)
         zg = _auto_z_growth(H, Nz, maximum(abs.(real.(vcat(kR, kL)))))
     end
     if isnothing(zg) || zg == 1
@@ -768,7 +768,8 @@ capillary wave upstream and the gravity wave downstream, with `E_j = rho (g + si
 per unit area. The amplitudes come from least-squares fits of `eta` on windows `0.3 L` to `1 L` from the raft.
 """
 function _wave_resistance(p::MovingRaftParams, x, eta, iL, iR)
-    L, U, H, g, rho, sg = p.L, p.U, isnothing(p.H) ? p.deep_X : p.H, p.g, p.rho, p.sigma
+    L, U, g, rho, sg = p.L, p.U, p.g, p.rho, p.sigma
+    H = nondim(p).H * L                                # the depth the solver uses (also when p.H is deep_X-based)
     roots = _real_roots(U / (p.omega * L), g / (p.omega^2 * L), sg / (rho * p.omega^2 * L^3), H / L; w = 0.0)
     ks = abs.(first.(roots)) ./ L
     kc, kg = maximum(ks), minimum(ks)
