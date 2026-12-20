@@ -477,5 +477,12 @@ end
     pu = _P(U = 0.02, n = 61, Nz = 16, Cv = 1e-4, lambda = 0.052, regime = :driven, Fa = 1e-4)
     bu = Surferbot.evaluate_balance(pu)
     @test abs(bu.U1) < 1e-2 * abs(pu.U)
+
+    # A6: the contact lines transmit no couple: the bending moment vanishes at both ends of the raft, in the
+    # harmonic and in the steady problem
+    hm = Surferbot.solve_harmonic(_P(U = 0.02, n = 61, Nz = 16, Cv = 1e-4))
+    @test abs(hm.M[1]) < 1e-9 * maximum(abs, hm.M) && abs(hm.M[end]) < 1e-9 * maximum(abs, hm.M)
+    sm_ = Surferbot.solve_steady(_P(U = 0.02, n = 61, Nz = 16, lambda = 0.052))
+    @test abs(sm_.M[1]) < 1e-9 * maximum(abs, sm_.M) && abs(sm_.M[end]) < 1e-9 * maximum(abs, sm_.M)
 end
 
