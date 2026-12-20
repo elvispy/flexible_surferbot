@@ -89,5 +89,5 @@ convergence), the steady drag below `c_min` is proportional to `nu`, the harmoni
 converges in `n` at `U != 0`, and the mean-balance driver finds the speed root in both regimes.
 Energy balance holds to 3% at `U = 0` (Nz = 60) and to 4% up to `|U| = 0.3 c_min`, with the work
 `U F_T_pressure` of the pressure force on the sliding contact patch and the bulk dissipation `P_visc`
-included. At 0.5, 0.7 and 0.9 `c_min` the ratio is 1.03, 1.07 and 1.18 on 120 raft intervals and does
-not converge in `n` (the solver warns above 0.6 `c_min`).
+included. With the automatic vertical grading the ratio is within 1% of 1 at 0.9 `c_min` (n = 121 and 181); the
+mean thrust still moves by 10% between those grids, and the solver warns above 0.6 `c_min`.

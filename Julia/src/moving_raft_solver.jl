@@ -48,7 +48,7 @@ deep-water rule `H = deep_X / min(k1, 2/L)`. `motor` is a [`PointMotor`](@ref) o
 (applied steady force `Fa`); `c_P` scales the Blasius friction and `Fx1` is a first-order
 horizontal load. Numerical parameters: `n` nodes on the raft (odd), `ell` the half length of the
 computed domain in units of `L` (`nothing`: `max(H/L, 3)`), `Nz` vertical nodes (geometric spacing
-growth `z_growth`, `nothing` for the default), `ooa` the finite-difference order.
+growth `z_growth`; `nothing` chooses it so that the surface spacing resolves the shortest outgoing wave, `1` is uniform), `ooa` the finite-difference order.
 """
 Base.@kwdef struct MovingRaftParams{T<:Real}
     rho::T = 1000.0
@@ -213,6 +213,25 @@ function _D(x::AbstractVector{<:Real}, q::Int, ooa::Int)
     return sparse(rows, cols, vals, N, N)
 end
 
+"""
+Vertical stretching so that the surface spacing resolves the shortest outgoing wave (`2 pi / kmax / 24`
+at the surface, where the potential decays like `exp(kmax z)`); `nothing` when the uniform spacing
+already does.
+"""
+function _auto_z_growth(H, Nz, kmax)
+    dzs = 2pi / kmax / 24
+    dz0 = H / (Nz - 1)
+    dzs >= dz0 && return nothing
+    f(b) = H * b / expm1(b) / (Nz - 1)
+    lo, hi = 1e-8, 40.0
+    f(hi) > dzs && return exp(hi / (Nz - 1))
+    for _ in 1:80
+        mid = (lo + hi) / 2
+        f(mid) > dzs ? (lo = mid) : (hi = mid)
+    end
+    return exp((lo + hi) / 2 / (Nz - 1))
+end
+
 "Chain coefficients `(E, c_a, c_b)`: `u_b = E u_a + c_a q_a + c_b q_b` for `(1 - |U| d/dxi... )`, see text."
 function _chain_coeffs(beta, h)
     x = beta * h
@@ -275,12 +294,16 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
     gam = [steady ? 0.0 : p.sponge * clamp((abs(x) - xa) / (ell - xa), 0.0, 1.0)^3 for x in xi]
     nr = n
     Nz = p.Nz
-    if isnothing(p.z_growth)
+    zg = p.z_growth
+    if isnothing(zg) && !steady
+        zg = _auto_z_growth(H, Nz, maximum(abs.(real.(vcat(kR, kL)))))
+    end
+    if isnothing(zg) || zg == 1
         z = collect(range(-H, 0; length = Nz))
         hv0 = fill(H / (Nz - 1), Nz)
         zfac = 0.0
     else
-        beta = (Nz - 1) * log(p.z_growth)
+        beta = (Nz - 1) * log(zg)
         zeta = range(0, 1; length = Nz)
         z = collect(-H .* (exp.(beta .* (1 .- zeta)) .- 1) ./ (exp(beta) - 1))
         hv0 = collect(H * beta / (exp(beta) - 1) .* exp.(beta .* (1 .- zeta)) ./ (Nz - 1))
@@ -543,7 +566,7 @@ Solve the harmonic problem at the mean speed `p.U` and evaluate the mean thrust.
 function solve_harmonic(p::MovingRaftParams{T}; keep_system::Bool = false) where {T}
     sys = assemble_harmonic(p)
     if abs(sys.nd.U) > 0.6 * _cmin(sys.nd.g, sys.nd.sigma, sys.nd.H)
-        @warn "|U| > 0.6 c_min: the energy balance of the solution is not converged in n there (about 7% at 0.7 c_min, 18% at 0.9 c_min on 120 raft intervals); refine n and the domain length before relying on the thrust" maxlog = 1
+        @warn "|U| > 0.6 c_min: the Doppler-compressed wave is short (a few mm); check that the mean thrust is converged in n (it moves by about 10% between 120 and 180 raft intervals at 0.9 c_min)" maxlog = 1
     end
     x = sys.A \ sys.b
     (; Nx, Nz, NP, iL, iR, nr, nd) = sys
