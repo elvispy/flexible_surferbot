@@ -77,6 +77,7 @@ Base.@kwdef struct MovingRaftParams{T<:Real}
     sponge::T = 0.0                      # peak relaxation rate gamma/omega of the absorbing layers (0: none)
     sponge_start::T = 0.5                # layers start at this fraction of the free half-width
     z_growth::Union{Nothing,T} = nothing
+    corner_radius::T = 0.12              # defect correction of the contact-line corner within this radius (units of L; 0: off)
 end
 
 # ---------------------------------------------------------------- dispersion relation
@@ -545,6 +546,59 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false, mean = not
         end
     end
 
+    # ---- contact-line corner: defect correction (Appendix `The contact-line corner`)
+    # The potential contains c S(xi - xi_c, z) with S = Re(zeta log zeta)/pi and c = U (s_+ - s_-), the jump of the
+    # surface datum. The discrete rows near the corner do not annihilate S; their residual times c is moved to the left
+    # side as a coupling to the (linear) slopes that define c, so that the discrete system mimics phi = phi_smooth + c S.
+    # applied to the harmonic problem only: the steady problem of the weight has slope jumps of order one, where the singular
+    # part of eta (not included) is large and the correction worsened the agreement of the wave resistance with the radiated power
+    if p.corner_radius > 0 && U != 0 && !steady
+        A0 = sparse(Ti, Tj, Tv, Ntot, Ntot)
+        rho_c = p.corner_radius
+        for (ic, sraft, sfree, raft_right) in ((iL, Dr1, Lout, true), (iR, Dr1, Rout, false))
+            Xs = zeros(ComplexF64, Ntot)
+            Sg = zeros(Nz, Nx)
+            for ix in 1:Nx, iz in 1:Nz
+                x_ = xi[ix] - xi[ic]; zz = z[iz]
+                r_ = hypot(x_, zz)
+                r_ > 3rho_c && continue
+                if r_ == 0
+                    Sg[iz, ix] = 0.0; Xs[pz(ix, iz)] = 0.5
+                else
+                    th = atan(iz == Nz ? -0.0 : zz, x_)
+                    Sg[iz, ix] = (x_ * log(r_) - zz * th) / pi
+                    Xs[pz(ix, iz)] = -th / pi
+                end
+                Xs[ph(ix, iz)] = Sg[iz, ix]
+            end
+            res = A0 * Xs
+            # slopes that define c = U (s_+ - s_-)
+            cs_r, vs_r = findnz(sraft[ic, :]); cs_f, vs_f = findnz(sfree[ic, :])
+            slope_cols = Pair{Int,ComplexF64}[]
+            sgn_r = raft_right ? 1.0 : -1.0                      # raft slope is s_+ at the left contact line, s_- at the right one
+            for (c, v) in zip(cs_r, vs_r); push!(slope_cols, c => U * sgn_r * v); end
+            for (c, v) in zip(cs_f, vs_f); push!(slope_cols, c => -U * sgn_r * v); end
+            for ix in 2:(Nx - 1), iz in 1:Nz
+                ix == ic && iz == Nz && continue
+                hypot(xi[ix] - xi[ic], z[iz]) <= rho_c || continue
+                # rows: Laplace (1 < iz < Nz), phi-phi_z relation (all iz), surface dynamic rows (iz = Nz)
+                for (row, isphi) in ((ph(ix, iz), true), (pz(ix, iz), false))
+                    isphi && (iz == 1) && continue
+                    r0 = res[row]
+                    if isphi && iz == Nz
+                        # surface dynamic row: exact value of K S at the node, coefficient 1 (free) or d (raft)
+                        x_ = xi[ix] - xi[ic]
+                        coef = (iL < ix < iR) ? d : 1.0
+                        r0 -= coef * (iom * Sg[iz, ix] - U * (log(abs(x_)) + 1) / pi - 2nu / (pi * x_))
+                    end
+                    abs(r0) == 0 && continue
+                    for (c, v) in slope_cols
+                        add!(row, ie(c), -r0 * v)
+                    end
+                end
+            end
+        end
+    end
     nrows = Ntot
     A = sparse(Ti, Tj, Tv, nrows, Ntot)
     return (A = A, b = b, nd = nd, Nx = Nx, Nz = Nz, NP = NP, xi = xi, z = z, iL = iL, iR = iR,

@@ -59,8 +59,10 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
     @testset "mirror covariance and symmetric raft at U = 0" begin
         hp = Surferbot.solve_harmonic(_P(U = 0.02))
         hm = Surferbot.solve_harmonic(_P(U = -0.02, motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = -0.01)))
-        @test abs(hp.F_T + hm.F_T) < 1e-9 * abs(hp.F_T)
-        @test norm(hp.eta[hp.raft] - reverse(hm.eta[hm.raft])) < 1e-9 * norm(hp.eta[hp.raft])
+        # the contact-corner correction uses S = Re(zeta log zeta)/pi, whose mirror image differs from -S by the linear function z;
+        # the vertical stencils on the graded grid are not exact for z, so mirror covariance holds to the truncation error (measured 7e-7)
+        @test abs(hp.F_T + hm.F_T) < 1e-5 * abs(hp.F_T)
+        @test norm(hp.eta[hp.raft] - reverse(hm.eta[hm.raft])) < 1e-5 * norm(hp.eta[hp.raft])
         hc = Surferbot.solve_harmonic(_P(U = 0.0, motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = 0.0)))
         @test abs(hc.F_T) < 1e-6 * abs(hp.F_T)                    # centred normal load: no net thrust
     end
@@ -319,12 +321,12 @@ end
 end
 
 @testset "Moving raft: thrust extrapolation" begin
-    # the thrust converges at first order in n; Richardson pairs (61,121) and (81,161) must agree
+    # the thrust still converges at first order in n, with a smaller constant after the corner correction; Richardson pairs (61,121) and (81,161) must agree
     mk(n) = _P(U = 0.3 * 0.2307, n = n, Nz = 16, Cv = 1e-4)
     f1 = Surferbot.extrapolated_thrust(mk(61))
     f2 = Surferbot.extrapolated_thrust(mk(81))
     @test f1[1] ≈ f2[1] rtol = 3e-2
-    @test abs(f1[1] - f1[3]) > 0.02 * abs(f1[1])    # the extrapolation is a real correction, not a no-op
+    @test abs(f1[1] - f1[3]) > 0.005 * abs(f1[1])   # the extrapolation is a real correction, not a no-op (1.6% with the corner correction, 4% without)
     @test f1[1] * f1[3] > 0 && abs(f1[1]) > abs(f1[3]) > abs(f1[2])   # monotone sequence at this speed
 end
 
@@ -542,5 +544,18 @@ end
     # the balance picks W2 up
     pb = _P(U = 0.02, n = 61, Nz = 24)
     @test Surferbot.evaluate_balance(pb; mean_tilt = true).W - Surferbot.evaluate_balance(pb).W ≈ Surferbot.mean_tilt(pb).W2 rtol = 1e-6
+end
+
+@testset "Moving raft: contact-line corner correction" begin
+    # thrust at 0.3 c_min on two grids with and without the defect correction of the singular function S
+    thr(n, cr) = Surferbot.solve_harmonic(_P(U = 0.0692, n = n, Nz = 24, ell = 2.0, corner_radius = cr)).F_T
+    d_off = abs(thr(61, 0.0) - thr(121, 0.0)) / abs(thr(121, 0.0))
+    d_on = abs(thr(61, 0.12) - thr(121, 0.12)) / abs(thr(121, 0.12))
+    @test d_on < 0.7 * d_off                       # measured 1.5% against 2.5%
+    @test d_on < 0.02
+    # the corrected solution stays close to the uncorrected one (the correction is a discretisation effect)
+    @test thr(81, 0.12) ≈ thr(81, 0.0) rtol = 3e-2
+    # the correction does nothing at U = 0 (no jump of the surface datum)
+    @test thr(61, 0.12) != thr(61, 0.0)
 end
 

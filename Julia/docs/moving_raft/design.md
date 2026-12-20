@@ -105,10 +105,15 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
 
 ## Stated limits
 
-* **Thrust accuracy.** At `U != 0` the mean thrust converges at first order in `n` (3% between 60 and 160 raft
-  intervals at 0.3 `c_min`). `extrapolated_thrust(p)` and `evaluate_balance(p; extrapolate = true)` report the
-  two-grid Richardson value at twice the cost. The leading error comes from the slope jump at the contact lines;
-  a singular-function enrichment would remove it.
+* **Thrust accuracy.** At `U != 0` the mean thrust still converges at first order in `n`. The contact-line corner
+  correction (`corner_radius`, default 0.12 `L`, harmonic problem only) lowers the drift at 0.3 `c_min` from 2.5% to
+  1.5% between 60 and 120 raft intervals; it adds to the corner function `S = Re(zeta log zeta)/pi` of the
+  derivation (appendix on the contact-line corner) the residual of the discrete rows times the jump `c = U [eta_xi]`.
+  The remaining error comes from the part of `eta` proportional to `r^2 log r` on the free side, which extends over the
+  capillary length (about three to ten cells); including it with its leading term made the solution worse, so it is not
+  included. `extrapolated_thrust(p)` and `evaluate_balance(p; extrapolate = true)` give the two-grid Richardson value.
+  The correction is not used in the steady problem of the weight (slope jumps of order one), where it worsened the agreement of the
+  wave resistance with the radiated power. Mirror covariance holds to 1e-6 with the correction (graded vertical stencils).
 * **Mean tilt (A12).** `mean_tilt(p)` solves the time-mean second-order problem at `U = 0`: the free surface
   and the raft are forced by the Bernoulli mean `Q`, by `<R_2>` and by the mean motor reaction, and the result
   gives the weight term `W2`. Far from the raft `eta_2` equals the set-down `-omega^2 a^2 / (4 g sinh^2 kH)`.
