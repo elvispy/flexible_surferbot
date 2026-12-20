@@ -921,7 +921,7 @@ function mean_tilt(p::MovingRaftParams{T}; h = solve_harmonic(p; keep_system = t
     end
     dchi = Dr1 * chi
     if U != 0
-        abs(U) < _cmin(g, sg / rho, -h.z[1]) || error("mean_tilt: |U| must be below c_min")
+        abs(U) < _cmin(g, sg / rho, -h.z[1]) || error("mean_tilt: |U| >= c_min is not supported (the mean problem is not grid- or domain-converged there)")
         # kinematic source K = <phi_x eta_x> + <eta phi_xx>, with the piecewise slope of eta (slope jumps at the contact lines)
         Lf, Rf = 1:iL, iR:Nx
         Pe = _embed(_D(xi[Lf], 1, ooa), collect(Lf), 1:(iL - 1), Nx) + _embed(_D(xi[Rf], 1, ooa), collect(Rf), (iR + 1):Nx, Nx) +
