@@ -80,5 +80,5 @@ Tests 8, 9, 14, 15 and 16 need no wave field and are built first.
 Further checks added with the solver: static equilibrium has no horizontal force (fourth-order
 convergence), the steady drag below `c_min` is proportional to `nu`, the harmonic solution
 converges in `n` at `U != 0`, and the mean-balance driver finds the speed root in both regimes.
-Energy balance holds to 3% at `U = 0` (Nz = 60) and to 8% at `|U| = 0.02 m/s`, where a flux term of
-order `U/c_g` is not included.
+Energy balance holds to 3% at `U = 0` (Nz = 60) and to 4% at `|U| = 0.02 m/s`, with the work
+`U F_T_pressure` of the pressure force on the sliding contact patch included.

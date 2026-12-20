@@ -65,7 +65,7 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
     end
 
     @testset "energy balance: motor power = beam loss + radiated flux" begin
-        # P_motor - P_beam - U F_T = J_R - J_L; U = 0 error is the Nz, n resolution error (measured 7% -> 1.5%).
+        # P_motor - P_beam - U F_T_pressure = J_R - J_L; U = 0 error is the Nz, n resolution error (measured 7% -> 1.5%).
         errs = Float64[]
         for (n, Nz) in ((41, 24), (81, 60))
             p = _P(n = n, Nz = Nz, Cv = 1e-4, nu = 1e-9)
@@ -79,9 +79,9 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
             p = _P(U = U, n = 81, Nz = 60, Cv = 1e-4, nu = 1e-9)
             h = Surferbot.solve_harmonic(p; keep_system = true)
             pb = Surferbot.power_balance(h, p; offset = 4)
-            # converged offset 5.6% at |U| = 0.02 (U/c_g ~ 5%), against 1.5% at U = 0: the flux J lacks an
-            # O(U/c_g) wave-momentum term; the balance is quoted to 8% for U != 0
-            @test (pb.J_R - pb.J_L) / (pb.P_motor - pb.P_beam - U * h.F_T) ≈ 1 rtol = 0.08
+            # The fluid receives the motor power minus the beam loss, minus U times the pressure force on
+            # the raft (the contact patch slides at U): P_motor - P_beam - U F_T_pressure = J_R - J_L.
+            @test (pb.J_R - pb.J_L) / (pb.P_motor - pb.P_beam - U * h.F_T_pressure) ≈ 1 rtol = 0.04
         end
     end
 
