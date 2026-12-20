@@ -43,6 +43,13 @@ power, the structural loss and the energy flux through planes outside the contac
 * The closure is verified only for one outgoing root per side and, for the steady problem,
   `|U| < c_min`. Other cases raise an error.
 
+* `sponge` and `sponge_start` add absorbing layers (`i omega -> i omega + gamma(xi)`, cubic ramp) in
+  the surface conditions. They make the closure independent of the number of outgoing roots; in
+  the one-root regime they reproduce the product condition to 2e-4 in `eta`. With two outgoing
+  roots per side the layers give an `eta` and thrust independent of `ell` and `gamma` to 1.5%, but
+  the waves are long (about 1 m at `U = 0.9 c_min`), so the domain is large and the 2-D sparse
+  factorisation is the cost limit.
+
 ## Build order
 
 1. Fixed `U`, no steady problem: reproduces v1 as `U -> 0`.

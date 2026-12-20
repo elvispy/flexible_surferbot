@@ -158,6 +158,13 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
         @test ha.F_T ≈ hb.F_T rtol = 1e-2                                               # measured 0.2%
     end
 
+    @testset "absorbing layers reproduce the outgoing-wave closure" begin
+        a = Surferbot.solve_harmonic(_P(U = 0.02, ell = 2.0))
+        b = Surferbot.solve_harmonic(_P(U = 0.02, ell = 4.0, sponge = 3.0, sponge_start = 0.4))
+        @test norm(a.eta[a.raft] - b.eta[b.raft]) < 2e-3 * norm(a.eta[a.raft])   # measured 2e-4
+        @test b.F_T ≈ a.F_T rtol = 5e-3                                           # measured 0.17%
+    end
+
     @testset "scaling: linear response, quadratic mean thrust" begin
         h1 = Surferbot.solve_harmonic(_P(U = 0.01))
         h2 = Surferbot.solve_harmonic(_P(U = 0.01, motor = Surferbot.PointMotor(Fn = 2e-3 + 0im, xi_m = 0.01)))

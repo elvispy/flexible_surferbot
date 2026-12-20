@@ -74,6 +74,8 @@ Base.@kwdef struct MovingRaftParams{T<:Real}
     n::Int = 81
     ell::Union{Nothing,T} = nothing
     Nz::Int = 60
+    sponge::T = 0.0                      # peak relaxation rate gamma/omega of the absorbing layers (0: none)
+    sponge_start::T = 0.5                # layers start at this fraction of the free half-width
     z_growth::Union{Nothing,T} = nothing
 end
 
@@ -207,6 +209,9 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
     Nh = ceil(Int, ell / dx)
     Nx = 2Nh + 1
     xi = collect((-Nh:Nh) .* dx)
+    # absorbing layers: i omega -> i omega + gamma(xi) in the surface conditions, cubic ramp
+    xa = 0.5 + (ell - 0.5) * p.sponge_start
+    gam = [steady ? 0.0 : p.sponge * clamp((abs(x) - xa) / (ell - xa), 0.0, 1.0)^3 for x in xi]
     iL, iR = Nh + 1 - (n - 1) ÷ 2, Nh + 1 + (n - 1) ÷ 2
     nr = n
     Nz = p.Nz
@@ -309,6 +314,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         if ix < iL || ix > iR
             cs, vs = findnz(Kf[ix, :])
             for (c, v) in zip(cs, vs); add!(row, topcols(c), v); end
+            gam[ix] != 0 && add!(row, topcols(ix), gam[ix])
             add!(row, ie(ix), g)
             cs, vs = findnz(Df2[ix, :])
             for (c, v) in zip(cs, vs); add!(row, ie(c), -sigma * v); end
@@ -351,8 +357,8 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
     inflow = U > 0 ? Nx : (U < 0 ? 1 : 0)
     if U == 0
         for ix in 1:Nx
-            add!(iu(ix), iu(ix), im); add!(iu(ix), pz(ix, Nz), -1.0)
-            add!(iw(ix), iw(ix), im)
+            add!(iu(ix), iu(ix), im + gam[ix]); add!(iu(ix), pz(ix, Nz), -1.0)
+            add!(iw(ix), iw(ix), im + gam[ix])
             cs, vs = findnz(Da2[ix, :])
             for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -2nu * v); end
         end
@@ -403,7 +409,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
         # wrong (growing toward the outflow) half plane. u stays the chain G phi_z (diagnostic), W = eta - u.
         for ix in 1:Nx
             if ix != inflow
-                steady || add!(ie(ix), ie(ix), iom); add!(ie(ix), pz(ix, Nz), -1.0)
+                steady || add!(ie(ix), ie(ix), iom + gam[ix]); add!(ie(ix), pz(ix, Nz), -1.0)
                 cs, vs = findnz(Da1[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -U * v); end
                 cs, vs = findnz(Da2[ix, :]); for (c, v) in zip(cs, vs); add!(ie(ix), ie(c), -2nu * v); end
             else
