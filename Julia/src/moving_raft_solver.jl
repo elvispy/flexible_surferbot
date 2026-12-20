@@ -818,6 +818,23 @@ function extrapolated_thrust(p::MovingRaftParams{T}; refine::Integer = 2) where 
     return (b + (b - a) / (refine - 1), a, b)
 end
 
+"""
+    contact_angles(s::SteadyResult, p)
+
+Steady contact angles `(left, right)` in radians between the free surface and the raft, from the outer
+one-sided slopes and the raft slopes at the two contact lines. Assumption A6 requires them to stay inside the
+Gibbs window of the contact lines: compare `maximum(abs, contact_angles)` with the pinning limit of the raft.
+"""
+function contact_angles(s::SteadyResult, p::MovingRaftParams)
+    x, e, ra = s.xi, s.eta, s.raft
+    iL, iR = first(ra), last(ra)
+    out_L = _D(x[1:iL], 1, p.ooa)[end, :]' * e[1:iL]
+    out_R = _D(x[iR:end], 1, p.ooa)[1, :]' * e[iR:end]
+    in_L = _D(x[iL:iR], 1, p.ooa)[1, :]' * e[iL:iR]
+    in_R = _D(x[iL:iR], 1, p.ooa)[end, :]' * e[iL:iR]
+    return (atan(out_L) - atan(in_L), atan(in_R) - atan(out_R))
+end
+
 # ---------------------------------------------------------------- full model
 
 """

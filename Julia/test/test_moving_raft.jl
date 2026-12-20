@@ -484,5 +484,13 @@ end
     @test abs(hm.M[1]) < 1e-9 * maximum(abs, hm.M) && abs(hm.M[end]) < 1e-9 * maximum(abs, hm.M)
     sm_ = Surferbot.solve_steady(_P(U = 0.02, n = 61, Nz = 16, lambda = 0.052))
     @test abs(sm_.M[1]) < 1e-9 * maximum(abs, sm_.M) && abs(sm_.M[end]) < 1e-9 * maximum(abs, sm_.M)
+
+    # A6: the steady contact angles are mirror images at U = 0, and of the size of the slope jump at U != 0
+    ps0 = _P(U = 0.0, n = 61, Nz = 16, lambda = 0.01, motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.0))
+    a0 = Surferbot.contact_angles(Surferbot.solve_steady(ps0), ps0)
+    @test a0[1] ≈ a0[2] rtol = 1e-6
+    ps1 = _P(U = 0.02, n = 121, Nz = 16, lambda = 0.01, motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.0))
+    a1 = Surferbot.contact_angles(Surferbot.solve_steady(ps1), ps1)
+    @test 0.05 < abs(a1[2]) < 0.2          # about atan(0.10): the measured slope jump at lambda = 0.01 kg/m
 end
 
