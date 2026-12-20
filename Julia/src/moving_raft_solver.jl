@@ -788,7 +788,8 @@ Mean powers (W) of a harmonic solution `h`: `P_motor` (work of the normal loads 
 raft), `P_beam` (structural damping), and the mean energy flux `J(xi)` through the planes `offset`
 nodes outside the right and left contact lines (`J_R`, `J_L`), with
 `J = int <p phi_xi> dz - sigma <eta_xi D eta> - U e`, `D = i omega - U d_xi`, and `e` the energy per unit length.
-Without dissipation in the fluid `P_motor - P_beam = J_R - J_L`.
+`P_visc` is the bulk viscous dissipation between the two planes, so that
+`P_motor - P_beam - U F_T_pressure = J_R - J_L + P_visc`.
 """
 function power_balance(h::MovingRaftResult, p::MovingRaftParams; offset::Int = 3)
     sys = h.system
@@ -830,5 +831,12 @@ function power_balance(h::MovingRaftResult, p::MovingRaftParams; offset::Int = 3
     wts = ones(nr); wts[1] = wts[end] = 0.5
     Pm = sum(wts .* (-0.5 * real.(Fn .* gl .* conj.(im * w .* e)) .+ 0.5 * real.(Cc .* gl .* conj.(im * w .* e1)))) * dx
     Pb = 0.5 * w^2 * p.Cv * sum(wts .* abs2.(e2)) * dx
-    return (P_motor = Pm, P_beam = Pb, J_R = JR, J_L = JL)
+    # bulk viscous dissipation between the two planes: 4 mu <phi_xx^2 + phi_xz^2> per unit area (width d)
+    D2 = _fdm(Nx, 2, p.ooa) ./ dx^2
+    phixx = (D2 * phi')'
+    phixz = (D1 * phiz')'
+    ia, ib = iL - offset, iR + offset
+    integrand = [2 * rho * p.nu * (abs2(phixx[k, i]) + abs2(phixz[k, i])) for k in 1:Nz, i in ia:ib]
+    Pv = p.d * sum(wz[k] * wx * integrand[k, i - ia + 1] for k in 1:Nz, i in ia:ib for wx in (dx * ((i == ia || i == ib) ? 0.5 : 1.0),))
+    return (P_motor = Pm, P_beam = Pb, P_visc = Pv, J_R = JR, J_L = JL)
 end

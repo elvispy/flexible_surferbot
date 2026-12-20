@@ -96,14 +96,18 @@ _P(; kw...) = Surferbot.MovingRaftParams(; n = 81, Nz = 24, H = 0.02, ell = 2.0,
         @test Surferbot._cmin(9.81 / (_OM^2 * 0.05), 72.2e-3 / (1000 * _OM^2 * 0.05^3), 50.0) * _OM * 0.05 ≈ 0.2307 rtol = 1e-3
     end
 
-    @testset "nu -> 0: radiated flux converges, viscous loss grows with nu" begin
-        ratio(nu) = (p = _P(U = 0.02, n = 61, Nz = 30, Cv = 1e-4, nu = nu);
-                     h = Surferbot.solve_harmonic(p; keep_system = true);
-                     pb = Surferbot.power_balance(h, p; offset = 4);
-                     (pb.J_R - pb.J_L) / (pb.P_motor - pb.P_beam - 0.02 * h.F_T_pressure))
-        r5, r7, r9 = ratio(1e-5), ratio(1e-7), ratio(1e-9)
-        @test abs(r7 - r9) < 5e-3                                   # measured 1.4e-3
-        @test 0.05 < r7 - r5 < 0.2                                  # the flux deficit is the viscous loss (measured 0.12)
+    @testset "nu -> 0: radiated flux converges, bulk dissipation accounts for the deficit" begin
+        function ratios(nu)
+            p = _P(U = 0.02, n = 61, Nz = 30, Cv = 1e-4, nu = nu)
+            h = Surferbot.solve_harmonic(p; keep_system = true)
+            pb = Surferbot.power_balance(h, p; offset = 4)
+            P = pb.P_motor - pb.P_beam - 0.02 * h.F_T_pressure
+            ((pb.J_R - pb.J_L) / P, (pb.J_R - pb.J_L + pb.P_visc) / P)
+        end
+        (j5, t5), (j7, t7), (j9, t9) = ratios(1e-5), ratios(1e-7), ratios(1e-9)
+        @test abs(j7 - j9) < 5e-3                                   # measured 1.4e-3
+        @test 0.05 < j7 - j5 < 0.2                                  # flux deficit grows with nu (measured 0.12)
+        @test abs(t5 - t9) < 0.04 && abs(t7 - t9) < 5e-3            # flux plus bulk dissipation: measured 2.2% at nu = 1e-5
     end
 
     @testset "far-field viscous decay" begin
