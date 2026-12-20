@@ -1,0 +1,749 @@
+# Harmonic problem of the moving-raft model (steps 2 and 4 of the closed problem).
+# Everything is assembled in units with rho = L = omega = 1; `MovingRaftParams` holds SI values.
+# See docs/moving_raft/design.md.
+
+abstract type Motor end
+
+"""
+    PointMotor(; Fn = 0, Ft = 0, C = 0, xi_m = 0, width = 0.01, m_p = 0)
+
+Point loads at `xi_m`, spread over a Gaussian of standard deviation `width` (m): normal load
+`Fn` (N, positive downward), tangential load `Ft` (N) and couple `C` (N m). `m_p` is a point mass
+added to the raft mass per length at the same place. The normal load turns with the raft, as in
+the paper; with `vertical = true` it keeps the laboratory vertical direction, which adds the mean
+tangential force `-<f eta_xi>` that cancels its horizontal component (an internal motor, see [`Orbit`](@ref)).
+"""
+Base.@kwdef struct PointMotor <: Motor
+    Fn::ComplexF64 = 0.0
+    Ft::ComplexF64 = 0.0
+    C::ComplexF64 = 0.0
+    xi_m::Float64 = 0.0
+    width::Float64 = 0.01
+    m_p::Float64 = 0.0
+    vertical::Bool = false
+end
+
+"""
+    Orbit(; m_p, xi_m, s_t, s_n, width)
+
+Internal mass `m_p` orbiting at `xi_m` with complex tangential and normal offsets `s_t`, `s_n`
+(m). The loads are `f = -m_p w^2 s_n`, `f_t1 = m_p w^2 s_t`, `chi = -m_p g s_t`.
+"""
+Base.@kwdef struct Orbit <: Motor
+    m_p::Float64 = 0.0
+    xi_m::Float64 = 0.0
+    s_t::ComplexF64 = 0.0 + 0.0im
+    s_n::ComplexF64 = 0.0 + 0.0im
+    width::Float64 = 0.01
+end
+
+"""
+    MovingRaftParams
+
+SI parameters of the moving raft. `U` is the mean speed (m/s, positive toward +x). `N` is the
+axial force: `:self_propelled` (`sigma d`, the harmonic closure of the self-propelled regime),
+`:tethered` (zero, the model of the tethered paper), or a number in N. `H = nothing` uses the
+deep-water rule `H = deep_X / min(k1, 2/L)`. Numerical parameters: `n` nodes on the raft (odd),
+`ell` the half length of the computed domain in units of `L` (`nothing`: `max(H/L, 3)`), `Nz`
+vertical nodes, with surface spacing `dz_surface` (units of `H`-grid, geometric growth
+`z_growth`; `nothing` for a uniform grid).
+"""
+Base.@kwdef struct MovingRaftParams{T<:Real}
+    rho::T = 1000.0
+    nu::T = 1e-6
+    sigma::T = 72.2e-3
+    g::T = 9.81
+    H::Union{Nothing,T} = nothing
+    deep_X::T = 4.5
+    L::T = 0.05
+    d::T = 0.03
+    lambda::Union{T,Vector{T}} = 0.052
+    EI::Union{T,Vector{T}} = 3.0e9 * 3e-2 * 9e-4^3 / 12
+    Cv::T = 0.0
+    omega::T = 2pi * 80.0
+    motor::Motor = PointMotor()
+    N::Union{Symbol,T} = :self_propelled
+    U::T = 0.0
+    regime::Symbol = :self_propelled     # or :driven (steady applied force Fa, speed U0 from D(U0) = Fa)
+    Fa::T = 0.0
+    c_P::T = 1.0                         # calibration factor of the Blasius friction
+    Fx1::ComplexF64 = 0.0 + 0.0im                # first-order horizontal load (N)
+    ooa::Int = 4
+    n::Int = 81
+    ell::Union{Nothing,T} = nothing
+    Nz::Int = 60
+    z_growth::Union{Nothing,T} = nothing
+end
+
+# ---------------------------------------------------------------- dispersion relation
+
+"Real roots of `1 = U k + s Omega(|k|)`, `s = +-1`, with the branch slope (units rho = L = omega = 1)."
+function _real_roots(U, g, sigma, H)
+    Om(k) = sqrt((g * abs(k) + sigma * abs(k)^3) * tanh(abs(k) * H))
+    dOm(k) = ForwardDiff.derivative(Om, k)
+    wb(k, s) = U * k + s * Om(k)
+    dwb(k, s) = U + s * dOm(abs(k)) * sign(k)
+    K = 10.0 * max(1.0, g, 1 / sqrt(sigma + eps()))
+    while Om(K) - abs(U) * K - 1.0 <= 0
+        K *= 2
+    end
+    pos = exp10.(range(-6, log10(K); length = 4000))
+    ks = vcat(-reverse(pos), pos)
+    roots = Tuple{Float64,Float64}[]
+    for s in (+1, -1)
+        f(k) = wb(k, s) - 1.0
+        for i in 1:(length(ks) - 1)
+            a, b = ks[i], ks[i + 1]
+            fa, fb = f(a), f(b)
+            fa * fb > 0 && continue
+            for _ in 1:200
+                m = (a + b) / 2
+                fm = f(m)
+                (fa * fm <= 0) ? (b = m) : (a = m; fa = fm)
+            end
+            k = (a + b) / 2
+            push!(roots, (k, dwb(k, s)))
+        end
+    end
+    return roots
+end
+
+"""
+    outgoing_roots(U, g, sigma, nu, H)
+
+Viscous-corrected outgoing wavenumbers `(kR, kL)` kept at the right (`omega_b' < 0`) and left
+(`omega_b' > 0`) ends, for `e^{i(t + k xi)}`, in units `rho = L = omega = 1`.
+"""
+function outgoing_roots(U, g, sigma, nu, H)
+    roots = _real_roots(U, g, sigma, H)
+    corr(k, s) = k - 2im * nu * k^2 / s
+    kR = [corr(k, s) for (k, s) in roots if s < 0]
+    kL = [corr(k, s) for (k, s) in roots if s > 0]
+    return kR, kL
+end
+
+"Minimum phase speed of gravity-capillary waves on depth `H` (units rho = L = omega = 1)."
+function _cmin(g, sigma, H)
+    c(k) = sqrt((g + sigma * k^2) * tanh(k * H) / k)
+    ks = exp10.(range(-4, 4; length = 20000))
+    return minimum(c.(ks))
+end
+
+# ---------------------------------------------------------------- scaling
+
+"Dimensionless parameters (rho = L = omega = 1)."
+function nondim(p::MovingRaftParams)
+    L, w, rho = p.L, p.omega, p.rho
+    k1 = real(dispersion_k(p.omega, p.g, one(p.g), p.nu, p.sigma, p.rho; deep = true))
+    H = isnothing(p.H) ? p.deep_X / min(k1, 2 / L) / L : p.H / L
+    return (g = p.g / (w^2 * L), sigma = p.sigma / (rho * w^2 * L^3), nu = p.nu / (w * L^2),
+            H = H, U = p.U / (w * L), d = p.d / L, Cv = p.Cv / (rho * w * L^6),
+            EI = (p.EI isa AbstractVector ? p.EI : fill(p.EI, p.n)) ./ (rho * w^2 * L^6),
+            lam = (p.lambda isa AbstractVector ? p.lambda : fill(p.lambda, p.n)) ./ (rho * L^2))
+end
+
+# ---------------------------------------------------------------- the linear system
+
+_fdm(n, q, ooa) = getNonCompactFDmatrix(n, 1.0, q, ooa)
+
+"Chain coefficients `(E, c_a, c_b)`: `u_b = E u_a + c_a q_a + c_b q_b` for `(1 - |U| d/dxi... )`, see text."
+function _chain_coeffs(beta, h)
+    x = beta * h
+    E = exp(-im * x)
+    if abs(x) < 0.3
+        f0 = sum((-im * x)^m / factorial(m + 1) for m in 0:16)
+        f1 = sum((-im * x)^m / (factorial(m) * (m + 1) * (m + 2)) for m in 0:16)
+    else
+        f0 = (1 - E) / (im * x)
+        f1 = f0 - (1 - E * (1 + im * x)) / (im * x)^2
+    end
+    return E, x * (f0 - f1), x * f1
+end
+
+"Embed a segment matrix acting on nodes `nodes` into an `Nx x Nx` matrix, keeping only rows `rows`."
+function _embed(Dseg, nodes, rows, Nx)
+    r, c, v = findnz(Dseg)
+    keep = [nodes[ri] in rows for ri in r]
+    return sparse(nodes[r[keep]], nodes[c[keep]], v[keep], Nx, Nx)
+end
+
+"Coefficients of `prod_j (d - i k_j)` in powers of `d`."
+function _polycoef(ks)
+    c = ComplexF64[1.0]
+    for k in ks
+        new = zeros(ComplexF64, length(c) + 1)
+        new[2:end] .+= c
+        new[1:(end - 1)] .-= (im * k) .* c
+        c = new
+    end
+    return c
+end
+
+"""
+    assemble_harmonic(p)
+
+Sparse system of the harmonic problem, in units `rho = L = omega = 1`. Unknowns: `phi` and `phi_z`
+on the grid, `u`, `w`, `eta` on the surface (`eta = u + 2 nu w`, with `u = G phi_z` and
+`w = G d_xixi u`, `G` the causal inverse of `i - U d_xi`) and `M` on the raft.
+"""
+function assemble_harmonic(p::MovingRaftParams; steady::Bool = false)
+    nd = nondim(p)
+    (; g, sigma, nu, H, U, d) = nd
+    ooa, n = p.ooa, p.n
+    isodd(n) || throw(ArgumentError("n must be odd so that the raft edges are grid nodes"))
+    dx = 1 / (n - 1)
+    if steady
+        abs(U) < _cmin(g, sigma, H) || error("steady problem: |U| >= c_min is outside the verified range (A15)")
+        U == 0 && error("assemble_harmonic(steady = true) needs U != 0; use solve_static for U = 0")
+        kR = kL = ComplexF64[]
+    else
+        kR, kL = outgoing_roots(U, g, sigma, nu, H)
+        (isempty(kR) || isempty(kL)) && error("no outgoing wave on one side: outside the verified range")
+    end
+    iom = steady ? 0.0im : 1.0im
+    ell = isnothing(p.ell) ? max(H, 3.0) : p.ell
+    Nh = ceil(Int, ell / dx)
+    Nx = 2Nh + 1
+    xi = collect((-Nh:Nh) .* dx)
+    iL, iR = Nh + 1 - (n - 1) ÷ 2, Nh + 1 + (n - 1) ÷ 2
+    nr = n
+    Nz = p.Nz
+    if isnothing(p.z_growth)
+        z = collect(range(-H, 0; length = Nz))
+        hv0 = fill(H / (Nz - 1), Nz)
+        zfac = 0.0
+    else
+        beta = (Nz - 1) * log(p.z_growth)
+        zeta = range(0, 1; length = Nz)
+        z = collect(-H .* (exp.(beta .* (1 .- zeta)) .- 1) ./ (exp(beta) - 1))
+        hv0 = collect(H * beta / (exp(beta) - 1) .* exp.(beta .* (1 .- zeta)) ./ (Nz - 1))
+        zfac = beta / (Nz - 1)
+    end
+    NP = Nx * Nz
+    Ntot = 2NP + 3Nx + nr
+    ph(ix, iz) = (ix - 1) * Nz + iz
+    pz(ix, iz) = NP + (ix - 1) * Nz + iz
+    iu(ix) = 2NP + ix
+    iw(ix) = 2NP + Nx + ix
+    ie(ix) = 2NP + 2Nx + ix
+    im_(j) = 2NP + 3Nx + j
+
+    Ti = Int[]; Tj = Int[]; Tv = ComplexF64[]
+    add!(r, c, v) = (v == 0 || (push!(Ti, r); push!(Tj, c); push!(Tv, ComplexF64(v))); nothing)
+    b = zeros(ComplexF64, Ntot)
+
+    # surface derivative operators, each Nx x Nx
+    Lf, Rf = 1:iL, iR:Nx
+    emb(q, seg) = seg == :Lf ? _embed(_fdm(iL, q, ooa) ./ dx^q, collect(Lf), 1:(iL - 1), Nx) :
+                  seg == :Rf ? _embed(_fdm(Nx - iR + 1, q, ooa) ./ dx^q, collect(Rf), (iR + 1):Nx, Nx) :
+                  seg == :raft ? _embed(_fdm(nr, q, ooa) ./ dx^q, collect(iL:iR), iL:iR, Nx) :
+                  _embed(_fdm(Nx, q, ooa) ./ dx^q, collect(1:Nx), 1:Nx, Nx)
+    Df1 = emb(1, :Lf) + emb(1, :Rf); Df2 = emb(2, :Lf) + emb(2, :Rf)
+    Dr1 = emb(1, :raft); Dr2 = emb(2, :raft)
+    Da2 = emb(2, :all)
+    # one-sided outer slopes at the contact nodes (free-side stencils)
+    Lout = _embed(_fdm(iL, 1, ooa) ./ dx, collect(Lf), iL:iL, Nx)
+    Rout = _embed(_fdm(Nx - iR + 1, 1, ooa) ./ dx, collect(Rf), iR:iR, Nx)
+    Ix = sparse(1.0I, Nx, Nx)
+
+    # ---- loads on the raft
+    mot = p.motor
+    Fn, Ft, Cc, xim, wdt, mp = mot isa Orbit ?
+        (-mot.m_p * p.omega^2 * mot.s_n, mot.m_p * p.omega^2 * mot.s_t, -mot.m_p * p.g * mot.s_t,
+         mot.xi_m, mot.width, mot.m_p) : (mot.Fn, mot.Ft, mot.C, mot.xi_m, mot.width, mot.m_p)
+    gl = gaussian_load(xim / p.L, wdt / p.L, xi[iL:iR])
+    fvec = ComplexF64.(Fn / (p.rho * p.omega^2 * p.L^4) .* gl)
+    cvec = ComplexF64.(Cc / (p.rho * p.omega^2 * p.L^5) .* gl)
+    lam = nd.lam .+ mp / (p.rho * p.L^3) .* gl
+    Nax = p.N === :self_propelled ? p.sigma * p.d : p.N === :tethered ? 0.0 : Float64(p.N)
+    Nnd = Nax / (p.rho * p.omega^2 * p.L^4)
+    cfull = zeros(ComplexF64, Nx); cfull[iL:iR] .= cvec
+    chi_x = (Dr1 * cfull)[iL:iR]
+
+    # ---- phi block (rows 1..NP)
+    ksR, ksL = kR, kL
+    function radiation!(ix, iz, ks, side)
+        c = _polycoef(ks)
+        row = ph(ix, iz)
+        for q in 0:(length(c) - 1)
+            s = q + ooa
+            st = side == :right ? collect(-(s - 1):0) : collect(0:(s - 1))
+            w = q == 0 ? Float64.(st .== 0) : getNonCompactFDMWeights(dx, q, st)[1]
+            for (m, off) in enumerate(st)
+                add!(row, ph(ix + off, iz), c[q + 1] * w[m])
+            end
+        end
+    end
+    Dxx1, Dzz1 = getNonCompactFDmatrix2D(Nx, Nz, 1.0, 1.0, 2, ooa)
+    _, Dz1 = getNonCompactFDmatrix2D(Nx, Nz, 1.0, 1.0, 1, ooa)
+    hv = repeat(hv0, Nx)
+    Lap = Dxx1 + Diagonal((dx ./ hv) .^ 2) * (Dzz1 + zfac * Dz1)
+    for ix in 1:Nx, iz in 1:Nz
+        row = ph(ix, iz)
+        out_edge = U > 0 ? 1 : Nx
+        if steady && ix == out_edge && iz == Nz - 1
+            add!(row, ph(1, 1), 1.0)       # gauge phi_s(-ell, -H) = 0 replaces one (dependent) Neumann row
+        elseif steady && ix == out_edge && iz == Nz - 2
+            add!(row, iu(out_edge), 1.0)   # eta_s = 0 at the outflow end; with the Neumann rows it is a flux balance
+        elseif ix == 1
+            radiation!(ix, iz, steady ? [0.0] : ksL, :left)
+        elseif ix == Nx
+            radiation!(ix, iz, steady ? [0.0] : ksR, :right)
+        elseif iz == 1
+            add!(row, pz(ix, iz), 1.0)
+        elseif iz < Nz
+            cols, vals = findnz(Lap[row, :])
+            for (c, v) in zip(cols, vals)
+                add!(row, c, v)
+            end
+        end
+    end
+    # surface rows: K phi = i phi - U phi_xi - 2 nu phi_xixi on the top row
+    Kf = iom * Ix - U * Df1 - 2nu * Df2
+    Kr = iom * Ix - U * Dr1 - 2nu * Dr2
+    topcols(ix) = ph(ix, Nz)
+    for ix in 2:(Nx - 1)
+        row = ph(ix, Nz)
+        if ix < iL || ix > iR
+            cs, vs = findnz(Kf[ix, :])
+            for (c, v) in zip(cs, vs); add!(row, topcols(c), v); end
+            add!(row, ie(ix), g)
+            cs, vs = findnz(Df2[ix, :])
+            for (c, v) in zip(cs, vs); add!(row, ie(c), -sigma * v); end
+        elseif iL < ix < iR
+            j = ix - iL + 1
+            # -lam eta + M'' - N eta'' + d (K phi + g eta) = -f - chi'
+            add!(row, ie(ix), (steady ? 0.0 : -lam[j]) + d * g)
+            cs, vs = findnz(Dr2[ix, :])
+            for (c, v) in zip(cs, vs)
+                add!(row, im_(c - iL + 1), v)
+                add!(row, ie(c), -Nnd * v)
+            end
+            cs, vs = findnz(Kr[ix, :])
+            for (c, v) in zip(cs, vs); add!(row, topcols(c), d * v); end
+            b[row] = steady ? -lam[j] * g : -fvec[j] - chi_x[j]
+        end
+    end
+    # shear conditions at the contact nodes: M_xi - N eta_xi(raft) + chi + sigma d eta_xi(outer) = 0
+    for (ix, out) in ((iL, Lout), (iR, Rout))
+        row = ph(ix, Nz)
+        cs, vs = findnz(Dr1[ix, :])
+        for (c, v) in zip(cs, vs)
+            add!(row, im_(c - iL + 1), v)
+            add!(row, ie(c), -Nnd * v)
+        end
+        cs, vs = findnz(out[ix, :])
+        for (c, v) in zip(cs, vs); add!(row, ie(c), sigma * d * v); end
+        b[row] = steady ? 0.0 : -cvec[ix == iL ? 1 : nr]
+    end
+
+    # ---- phi_z block: (Dz phi)_p - h_p phi_z,p = 0
+    for ix in 1:Nx, iz in 1:Nz
+        row = pz(ix, iz)
+        cs, vs = findnz(Dz1[ph(ix, iz), :])
+        for (c, v) in zip(cs, vs); add!(row, c, v); end
+        add!(row, pz(ix, iz), -hv0[iz])
+    end
+
+    # ---- surface chains u = G phi_z, w = G u_xixi
+    inflow = U > 0 ? Nx : (U < 0 ? 1 : 0)
+    if U == 0
+        for ix in 1:Nx
+            add!(iu(ix), iu(ix), im); add!(iu(ix), pz(ix, Nz), -1.0)
+            add!(iw(ix), iw(ix), im)
+            cs, vs = findnz(Da2[ix, :])
+            for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -v); end
+        end
+    else
+        beta = 1 / abs(U)
+        E, ca, cb = steady ? (1.0 + 0im, dx * beta / 2, dx * beta / 2) : _chain_coeffs(beta, dx)
+        step = U > 0 ? -1 : 1              # marching direction, from the inflow end
+        for ix in 1:Nx
+            if ix == inflow
+                if steady
+                    add!(iu(ix), iu(ix), 1.0)         # eta_s = 0 at the inflow end
+                else
+                    # product condition on eta at the inflow end: the fluid that enters carries only
+                    # the outgoing waves (a frozen-pattern component would violate it)
+                    c = _polycoef(U > 0 ? kR : kL)
+                    side = U > 0 ? :right : :left
+                    for q in 0:(length(c) - 1)
+                        s_ = q + ooa
+                        st = side == :right ? collect(-(s_ - 1):0) : collect(0:(s_ - 1))
+                        wq = q == 0 ? Float64.(st .== 0) : getNonCompactFDMWeights(dx, q, st)[1]
+                        for (m, off) in enumerate(st)
+                            add!(iu(ix), ie(ix + off), c[q + 1] * wq[m])
+                        end
+                    end
+                end
+                add!(iw(ix), iw(ix), 1.0)
+            else
+                ia = ix - step                  # upstream node a, current node b = ix
+                add!(iu(ix), iu(ix), 1.0); add!(iu(ix), iu(ia), -E)
+                add!(iu(ix), pz(ia, Nz), -ca); add!(iu(ix), pz(ix, Nz), -cb)
+                add!(iw(ix), iw(ix), 1.0); add!(iw(ix), iw(ia), -E)
+                cs, vs = findnz(Da2[ia, :])
+                for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -ca * v); end
+                cs, vs = findnz(Da2[ix, :])
+                for (c, v) in zip(cs, vs); add!(iw(ix), iu(c), -cb * v); end
+            end
+        end
+    end
+    for ix in 1:Nx
+        add!(ie(ix), ie(ix), 1.0); add!(ie(ix), iu(ix), -1.0); add!(ie(ix), iw(ix), -2nu)
+    end
+
+    # ---- moment law
+    for j in 1:nr
+        row = im_(j)
+        if j == 1 || j == nr
+            add!(row, row, 1.0)
+        else
+            add!(row, row, 1.0)
+            cs, vs = findnz(Dr2[iL + j - 1, :])
+            for (c, v) in zip(cs, vs); add!(row, ie(c), -(nd.EI[j] + im * nd.Cv) * v); end
+        end
+    end
+
+    nrows = Ntot
+    A = sparse(Ti, Tj, Tv, nrows, Ntot)
+    return (A = A, b = b, nd = nd, Nx = Nx, Nz = Nz, NP = NP, xi = xi, z = z, iL = iL, iR = iR,
+            nr = nr, dx = dx, lam = lam, Nnd = Nnd, fvec = fvec, cvec = cvec, kR = kR, kL = kL)
+end
+
+"""
+    MovingRaftResult
+
+Harmonic solution in SI units: `xi` (m), `eta`, `phi_top`, `phi_z_top` and `M` complex
+amplitudes, `raft` the node indices of the raft, and the mean forces `F_T` (end-term identity),
+`F_T_direct` (direct integral of the pressure and load times the slope), `F_T_pressure` (the same without the motor load, the definition of the tethered solver) and `F_t2`.
+"""
+struct MovingRaftResult{T<:Real}
+    U::T
+    xi::Vector{T}
+    z::Vector{T}
+    eta::Vector{Complex{T}}
+    phi::Matrix{Complex{T}}
+    phi_top::Vector{Complex{T}}
+    M::Vector{Complex{T}}
+    p_raft::Vector{Complex{T}}
+    raft::UnitRange{Int}
+    F_T::T
+    F_T_direct::T
+    F_t2::T
+    F_T_pressure::T
+    kR::Vector{Complex{T}}
+    kL::Vector{Complex{T}}
+    system
+end
+
+"""
+    solve_harmonic(p; keep_system = false)
+
+Solve the harmonic problem at the mean speed `p.U` and evaluate the mean thrust.
+"""
+function solve_harmonic(p::MovingRaftParams{T}; keep_system::Bool = false) where {T}
+    sys = assemble_harmonic(p)
+    x = sys.A \ sys.b
+    (; Nx, Nz, NP, iL, iR, nr, dx, nd) = sys
+    L, w, rho = p.L, p.omega, p.rho
+    phi = reshape(x[1:NP], Nz, Nx)
+    eta = x[(2NP + 2Nx + 1):(2NP + 3Nx)]
+    M = x[(2NP + 3Nx + 1):end]
+    raft = iL:iR
+    e = eta[raft]
+    D1 = _fdm(nr, 1, p.ooa) ./ dx
+    D2 = _fdm(nr, 2, p.ooa) ./ dx^2
+    D3 = _fdm(nr, 3, p.ooa) ./ dx^3
+    e1, e2, e3 = D1 * e, D2 * e, D3 * e
+    phit = phi[end, :]
+    Dr1 = _fdm(nr, 1, p.ooa) ./ dx
+    Dr2 = _fdm(nr, 2, p.ooa) ./ dx^2
+    Kphi = im .* phit[raft] .- nd.U .* (Dr1 * phit[raft]) .- 2nd.nu .* (Dr2 * phit[raft])
+    praft = -(Kphi .+ nd.g .* e)
+    # outer slopes at the contact lines
+    sL = (_fdm(iL, 1, p.ooa)./dx)[end, :]' * eta[1:iL]
+    sR = (_fdm(Nx - iR + 1, 1, p.ooa)./dx)[1, :]' * eta[iR:Nx]
+    lam, sig, d = sys.lam, nd.sigma, nd.d
+    N = sys.Nnd
+    mot = p.motor
+    wts0 = ones(nr); wts0[1] = wts0[end] = 0.5
+    # lab-vertical loads (internal motors): mean tangential reaction -<f eta_xi>, which cancels
+    # the horizontal component of the load on the tilted raft
+    vert = mot isa Orbit || mot.vertical
+    Ft2 = vert ? -0.5 * sum(wts0 .* real.(sys.fvec .* conj.(e1))) * dx : 0.0
+    # (e1 is the slope and sys.fvec the normal load: Re(f conj(e1)) = Re(conj(f) e1))
+    # contact-line term: -sigma d <s+^2>/2 + sigma d <s+ s->  - N <s-^2>/2 with s+- the outer and
+    # raft-side slopes (N = sigma d gives the squared slope jump)
+    cl(sout, sin_) = -0.25 * sig * d * abs2(sout) + 0.5 * sig * d * real(sout * conj(sin_)) - 0.25 * N * abs2(sin_)
+    ends = 0.25 * (lam[end] * abs2(e[end]) - lam[1] * abs2(e[1])) + cl(sR, e1[end]) - cl(sL, e1[1])
+    dl = D1 * lam
+    dEI = D1 * nd.EI
+    dN = zeros(nr)
+    chi = sys.cvec
+    S = -0.25 .* abs2.(e) .* dl .+ 0.25 .* abs2.(e2) .* dEI .- 0.25 .* abs2.(e1) .* dN .+
+        0.5 .* real.(chi .* conj.(e2)) .+ 0.5 * nd.Cv .* imag.(e2 .* conj.(e3))
+    wts = ones(nr); wts[1] = wts[end] = 0.5
+    Sint = sum(wts .* S) * dx
+    FT = Ft2 + ends + Sint
+    fv = sys.fvec
+    capl = 0.25 * sig * d * (abs2(sR) - abs2(sL))
+    pressure = -0.5 * sum(wts .* real.((d .* praft) .* conj.(e1))) * dx - capl
+    direct = Ft2 - 0.5 * sum(wts .* real.((d .* praft .- fv) .* conj.(e1))) * dx - capl
+    Fs = rho * w^2 * L^4
+    return MovingRaftResult{T}(p.U, sys.xi .* L, sys.z .* L, eta .* L,
+                               phi .* (w * L^2), phit .* (w * L^2), M .* (rho * w^2 * L^5),
+                               praft .* (rho * w^2 * L^2), raft, FT * Fs, direct * Fs, Ft2 * Fs, pressure * Fs,
+                               Complex{T}.(sys.kR ./ L), Complex{T}.(sys.kL ./ L),
+                               keep_system ? sys : nothing)
+end
+
+# ---------------------------------------------------------------- steady problem
+
+"""
+    SteadyResult
+
+Steady response (omega = 0) in SI units: `eta` (m), `p_raft` (Pa), `M` (N m), the steady force
+`F_s` of the thrust identity with the weight counted as a raft-fixed load, and the weight term
+`W = -g int lambda eta_s' dxi`. `F_s + W` is the horizontal force of the steady pressure and of the
+contact-line tension.
+"""
+struct SteadyResult{T<:Real}
+    U::T
+    xi::Vector{T}
+    eta::Vector{T}
+    p_raft::Vector{T}
+    M::Vector{T}
+    raft::UnitRange{Int}
+    F_s::T
+    W::T
+    vertical_residual::T
+    system
+end
+
+"""
+Static problem at `U = 0` (no flow): `g eta - sigma eta'' = 0` outside, the loaded beam on the raft.
+"""
+function _assemble_static(p::MovingRaftParams)
+    nd = nondim(p)
+    (; g, sigma, H, d) = nd
+    ooa, n = p.ooa, p.n
+    isodd(n) || throw(ArgumentError("n must be odd so that the raft edges are grid nodes"))
+    dx = 1 / (n - 1)
+    ell = isnothing(p.ell) ? max(H, 3.0) : p.ell
+    Nh = ceil(Int, ell / dx)
+    Nx = 2Nh + 1
+    xi = collect((-Nh:Nh) .* dx)
+    iL, iR = Nh + 1 - (n - 1) ÷ 2, Nh + 1 + (n - 1) ÷ 2
+    nr = n
+    Ntot = Nx + nr
+    Ti = Int[]; Tj = Int[]; Tv = ComplexF64[]
+    add!(r, c, v) = (v == 0 || (push!(Ti, r); push!(Tj, c); push!(Tv, ComplexF64(v))); nothing)
+    b = zeros(ComplexF64, Ntot)
+    Df2 = _embed(_fdm(iL, 2, ooa) ./ dx^2, collect(1:iL), 1:(iL - 1), Nx) +
+          _embed(_fdm(Nx - iR + 1, 2, ooa) ./ dx^2, collect(iR:Nx), (iR + 1):Nx, Nx)
+    Dr1 = _embed(_fdm(nr, 1, ooa) ./ dx, collect(iL:iR), iL:iR, Nx)
+    Dr2 = _embed(_fdm(nr, 2, ooa) ./ dx^2, collect(iL:iR), iL:iR, Nx)
+    Lout = _embed(_fdm(iL, 1, ooa) ./ dx, collect(1:iL), iL:iL, Nx)
+    Rout = _embed(_fdm(Nx - iR + 1, 1, ooa) ./ dx, collect(iR:Nx), iR:iR, Nx)
+    lam = nd.lam .+ (p.motor isa Orbit ? p.motor.m_p : p.motor.m_p) / (p.rho * p.L^3) .*
+          gaussian_load(p.motor.xi_m / p.L, p.motor.width / p.L, xi[iL:iR])
+    Nnd = (p.N === :self_propelled ? p.sigma * p.d : p.N === :tethered ? 0.0 : Float64(p.N)) /
+          (p.rho * p.omega^2 * p.L^4)
+    im_(j) = Nx + j
+    for ix in 1:Nx
+        if ix == 1 || ix == Nx
+            add!(ix, ix, 1.0)
+        elseif ix < iL || ix > iR
+            add!(ix, ix, g)
+            cs, vs = findnz(Df2[ix, :]); for (c, v) in zip(cs, vs); add!(ix, c, -sigma * v); end
+        elseif iL < ix < iR
+            j = ix - iL + 1
+            add!(ix, ix, d * g)
+            cs, vs = findnz(Dr2[ix, :])
+            for (c, v) in zip(cs, vs); add!(ix, im_(c - iL + 1), v); add!(ix, c, -Nnd * v); end
+            b[ix] = -lam[j] * g
+        end
+    end
+    for (ix, out) in ((iL, Lout), (iR, Rout))
+        cs, vs = findnz(Dr1[ix, :])
+        for (c, v) in zip(cs, vs); add!(ix, im_(c - iL + 1), v); add!(ix, c, -Nnd * v); end
+        cs, vs = findnz(out[ix, :]); for (c, v) in zip(cs, vs); add!(ix, c, sigma * d * v); end
+    end
+    for j in 1:nr
+        row = im_(j)
+        add!(row, row, 1.0)
+        if 1 < j < nr
+            cs, vs = findnz(Dr2[iL + j - 1, :])
+            for (c, v) in zip(cs, vs); add!(row, c, -nd.EI[j] * v); end
+        end
+    end
+    return (A = sparse(Ti, Tj, Tv, Ntot, Ntot), b = b, nd = nd, Nx = Nx, xi = xi, iL = iL, iR = iR,
+            nr = nr, dx = dx, lam = lam, Nnd = Nnd)
+end
+
+"""
+    solve_steady(p; keep_system = false)
+
+Steady problem at the mean speed `p.U` for `|U| < c_min` (case (i) of the derivation).
+"""
+function solve_steady(p::MovingRaftParams{T}; keep_system::Bool = false) where {T}
+    static = p.U == 0
+    sys = static ? _assemble_static(p) : assemble_harmonic(p; steady = true)
+    x = sys.A \ sys.b
+    (; Nx, iL, iR, nr, dx, nd) = sys
+    L, w, rho = p.L, p.omega, p.rho
+    if static
+        eta = real.(x[1:Nx]); M = real.(x[(Nx + 1):end])
+        phit = zeros(Nx)
+    else
+        NP, Nz = sys.NP, sys.Nz
+        eta = real.(x[(2NP + 2Nx + 1):(2NP + 3Nx)])
+        M = real.(x[(2NP + 3Nx + 1):end])
+        phit = real.(reshape(x[1:NP], Nz, Nx)[end, :])
+    end
+    e = eta[iL:iR]
+    D1 = _fdm(nr, 1, p.ooa) ./ dx
+    D2 = _fdm(nr, 2, p.ooa) ./ dx^2
+    e1 = D1 * e
+    Ks = -nd.U .* (D1 * phit[iL:iR]) .- 2nd.nu .* (D2 * phit[iL:iR])
+    praft = -(Ks .+ nd.g .* e)
+    sL = (_fdm(iL, 1, p.ooa) ./ dx)[end, :]' * eta[1:iL]
+    sR = (_fdm(Nx - iR + 1, 1, p.ooa) ./ dx)[1, :]' * eta[iR:Nx]
+    wts = ones(nr); wts[1] = wts[end] = 0.5
+    lam, sig, d = sys.lam, nd.sigma, nd.d
+    nu_ = nd
+    Fs = -sum(wts .* (d .* praft .- lam .* nd.g) .* e1) * dx - 0.5 * sig * d * (sR^2 - sL^2)
+    W = -nd.g * sum(wts .* lam .* e1) * dx
+    # vertical force balance: int (d p - lambda g) = -sigma d (s_R - s_L) (from the beam equation)
+    vres = (sum(wts .* (d .* praft .- lam .* nd.g)) * dx + sig * d * (sR - sL))
+    Fscale = rho * w^2 * L^4
+    return SteadyResult{T}(p.U, sys.xi .* L, eta .* L, praft .* (rho * w^2 * L^2), M .* (rho * w^2 * L^5),
+                           iL:iR, Fs * Fscale, W * Fscale, vres * Fscale, keep_system ? sys : nothing)
+end
+
+# ---------------------------------------------------------------- full model
+
+"""
+    MovingRaftSolution
+
+Result of [`moving_raft_solve`](@ref) at the mean speed `U`: the `harmonic` and `steady`
+solutions, the first-order surge `U1` (complex, m/s), the pitch force, the mean forces `F_T`
+(harmonic part of the thrust identity plus the steady part with the weight as a raft-fixed load),
+`W` (weight term with the steady slope), `D_mean` (mean friction) and the residual of the mean
+balance `F_a - D_mean + F_T + W`.
+"""
+struct MovingRaftSolution{T<:Real}
+    U::T
+    harmonic::MovingRaftResult{T}
+    steady::SteadyResult{T}
+    U1::Complex{T}
+    pitch::Complex{T}
+    F_T::T
+    W::T
+    D_mean::T
+    balance::T
+end
+
+"""
+Product-integration weights of the Blasius friction: `int b f dxi ~ sum(w .* f)` for `f` linear on each
+cell (the `1/sqrt` singularity at the leading edge is integrated exactly).
+"""
+function _friction_weights(xi, U; rho, nu, d, L, alpha = 1.0)
+    sg = sign(U)
+    t = sg > 0 ? (L / 2 .- xi) : (xi .+ L / 2)          # distance from the leading edge
+    ord = sg > 0 ? reverse(1:length(xi)) : (1:length(xi)) # increasing t
+    C = alpha * 0.332 * rho * d * sqrt(nu) * abs(U)^(3 / 2) * sg
+    w = zeros(length(xi))
+    for m in 1:(length(xi) - 1)
+        a, b = ord[m], ord[m + 1]
+        t1, t2 = max(t[a], 0.0), max(t[b], 0.0)
+        h = t2 - t1
+        I0 = 2 * (sqrt(t2) - sqrt(t1))
+        I1 = (2 / 3) * (t2^1.5 - t1^1.5)
+        w[a] += C * (t2 * I0 - I1) / h
+        w[b] += C * (I1 - t1 * I0) / h
+    end
+    return w
+end
+
+_mass(p::MovingRaftParams) = (p.lambda isa AbstractVector ? sum(p.lambda) / length(p.lambda) : p.lambda) * p.L +
+                             p.motor.m_p
+
+function _with_U(p::MovingRaftParams{T}, U) where {T}
+    return MovingRaftParams{T}(; (k => getfield(p, k) for k in fieldnames(MovingRaftParams))..., U = T(U))
+end
+
+"""
+    evaluate_balance(p)
+
+Harmonic and steady problems, first-order surge and mean balance at the speed `p.U`.
+"""
+function evaluate_balance(p::MovingRaftParams{T}) where {T}
+    h = solve_harmonic(p)
+    st = solve_steady(p)
+    L, w = p.L, p.omega
+    xi = h.xi[h.raft]
+    dx = xi[2] - xi[1]
+    e = h.eta[h.raft]
+    e1 = (_fdm(p.n, 1, p.ooa) ./ dx) * e
+    lam = p.lambda isa AbstractVector ? p.lambda : fill(p.lambda, p.n)
+    mot = p.motor
+    gl = gaussian_load(mot.xi_m / L, mot.width / L, xi ./ L) ./ L
+    lamtot = lam .+ mot.m_p .* gl
+    wts = ones(p.n); wts[1] = wts[end] = 0.5
+    pitch = p.g * sum(wts .* lamtot .* e1) * dx
+    Ft1 = mot isa Orbit ? mot.m_p * w^2 * mot.s_t : mot.Ft
+    m = sum(wts .* lamtot) * dx
+    fr = (rho = p.rho, nu = p.nu, d = p.d, L = L, alpha = p.c_P)
+    Dp = blasius_dD(p.U; fr...)
+    U1 = surge_U1(p.Fx1, Ft1, pitch, w, m, Dp)
+    bw = p.U == 0 ? zeros(p.n) : _friction_weights(xi, p.U; fr...)   # int b f dxi = sum(bw .* f)
+    ddD = p.U == 0 ? 0.0 : p.c_P * 0.664 * 0.75 * p.rho * p.d * sqrt(p.nu * L) / sqrt(abs(p.U)) * sign(p.U)
+    Dmean = blasius_D(p.U; fr...) + 0.25 * ddD * abs2(U1) -
+            0.25 * sum(bw .* abs2.(e1))
+    FT = h.F_T + st.F_s
+    bal = p.Fa - Dmean + FT + st.W
+    return MovingRaftSolution{T}(p.U, h, st, U1, pitch, FT, st.W, Dmean, bal)
+end
+
+"""
+    moving_raft_solve(p; U = nothing, Umax = nothing, tol = 1e-3)
+
+Solve the moving-raft model. With `U` given, evaluate the mean balance at that speed. With
+`U = nothing` in the self-propelled regime, the speed is the stable root of the mean balance
+(bracketed in `|U| < Umax`, default `0.9 c_min`, with relative tolerance `tol`); in the driven
+regime `U0` solves `D(U0) = F_a` and the mean balance gives the shift `Delta U`
+(`solution.U = U0 + Delta U`).
+"""
+function moving_raft_solve(p::MovingRaftParams{T}; U = nothing, Umax = nothing, tol = 1e-3) where {T}
+    if !isnothing(U)
+        return evaluate_balance(_with_U(p, U))
+    end
+    nd = nondim(p)
+    cmin = _cmin(nd.g, nd.sigma, nd.H) * p.omega * p.L
+    Um = isnothing(Umax) ? 0.9 * cmin : Umax
+    if p.regime == :driven
+        U0 = (abs(p.Fa) / (p.c_P * 0.664 * p.rho * p.d * sqrt(p.nu * p.L)))^(2 / 3) * sign(p.Fa)
+        r = evaluate_balance(_with_U(p, U0))
+        Dp = blasius_dD(U0; rho = p.rho, nu = p.nu, d = p.d, L = p.L, alpha = p.c_P)
+        sol = r
+        return MovingRaftSolution{T}(U0 + r.balance / Dp, r.harmonic, r.steady, r.U1, r.pitch, r.F_T, r.W,
+                                    r.D_mean, r.balance)
+    end
+    G(u) = evaluate_balance(_with_U(p, u)).balance
+    g0 = G(1e-6 * Um)
+    sgn = g0 > 0 ? 1.0 : -1.0              # thrust positive: swims toward +x
+    lo, hi = 0.0, sgn * Um
+    glo, ghi = g0, G(hi)
+    glo * ghi < 0 || error("no root of the mean balance with |U| < $(Um) m/s")
+    a, b = 1e-6 * Um * sgn, hi
+    ga = g0
+    for _ in 1:60
+        c = (a + b) / 2
+        gc = G(c)
+        (ga * gc <= 0) ? (b = c) : (a = c; ga = gc)
+        abs(b - a) <= tol * max(abs(c), 1e-12) && break
+    end
+    return evaluate_balance(_with_U(p, (a + b) / 2))
+end

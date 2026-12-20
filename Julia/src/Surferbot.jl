@@ -14,6 +14,7 @@ include("migration.jl")
 include("video.jl")
 include("utils.jl")
 include("moving_raft.jl")
+include("moving_raft_solver.jl")
 
 using .Analysis: beam_asymmetry,
                  beam_edge_metrics,
@@ -103,7 +104,8 @@ export FlexibleParams,
        assemble_flexible_system,
        flexible_solver,
        flexible_surferbot_v2_julia,
-       blasius_D, blasius_dD, blasius_b, surge_U1, speed_root
+       blasius_D, blasius_dD, blasius_b, surge_U1, speed_root,
+       MovingRaftParams, PointMotor, Orbit, solve_harmonic, solve_steady, outgoing_roots, moving_raft_solve, evaluate_balance
 
 """
     FlexibleParams{T<:Real}
