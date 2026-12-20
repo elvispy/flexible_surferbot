@@ -74,9 +74,6 @@ Base.@kwdef struct MovingRaftParams{T<:Real}
     n::Int = 81
     ell::Union{Nothing,T} = nothing
     Nz::Int = 60
-    raft_cluster::T = 0.0                # tanh clustering of the raft nodes at the contact lines (0: uniform)
-    free_stretch::T = 0.0                # geometric stretching of the free-surface nodes away from the raft (0: uniform)
-    nfree::Union{Nothing,Int} = nothing  # free-surface nodes per side (nothing: same spacing as the raft)
     sponge::T = 0.0                      # peak relaxation rate gamma/omega of the absorbing layers (0: none)
     sponge_start::T = 0.5                # layers start at this fraction of the free half-width
     z_growth::Union{Nothing,T} = nothing
@@ -173,25 +170,15 @@ end
 """
     _xgrid(p, ell)
 
-Surface nodes `xi` (units of `L`), and the indices `iL`, `iR` of the contact nodes. The raft carries
-`n` nodes, optionally clustered at the contact lines (`raft_cluster`); each free side carries
-`nfree` nodes with geometric stretching `free_stretch`. The defaults reproduce the uniform grid.
+Uniform surface nodes `xi` (units of `L`, spacing `1/(n-1)`), the raft on `[-1/2, 1/2]`, and the indices
+`iL`, `iR` of the contact nodes. The last free node on each side lies at `ell` or just beyond.
 """
 function _xgrid(p::MovingRaftParams, ell)
     n = p.n
     dx0 = 1 / (n - 1)
-    s = range(0, 1; length = n)
-    a = p.raft_cluster
-    xr = a == 0 ? collect(s) .- 0.5 : 0.5 .* tanh.(a .* (2 .* s .- 1)) ./ tanh(a)
-    if p.free_stretch == 0 && isnothing(p.nfree)
-        Nf = ceil(Int, (ell - 0.5) / dx0)
-        xf = 0.5 .+ dx0 .* (1:Nf)
-    else
-        Nf = isnothing(p.nfree) ? ceil(Int, (ell - 0.5) / dx0) : p.nfree
-        t = (1:Nf) ./ Nf
-        g = p.free_stretch
-        xf = 0.5 .+ (ell - 0.5) .* (g == 0 ? t : (exp.(g .* t) .- 1) ./ (exp(g) - 1))
-    end
+    xr = collect(range(0, 1; length = n)) .- 0.5
+    Nf = ceil(Int, (ell - 0.5) / dx0)
+    xf = 0.5 .+ dx0 .* (1:Nf)
     xi = vcat(-reverse(xf), xr, xf)
     return xi, Nf + 1, Nf + n
 end
