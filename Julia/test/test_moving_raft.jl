@@ -576,3 +576,15 @@ end
     @test abs(hx.F_T) < 1e-9 * abs(hn.F_T)
     @test maximum(abs.(hn.eta)) > 1e-6
 end
+
+@testset "Moving raft: speed root with a rotating mass" begin
+    # a rotating eccentric mass makes the raft surge, which adds drag at low speed (the friction law is not monotone in U),
+    # so the balance is positive at rest, may rise, and crosses zero once: the root finder must find that crossing, not U = 0
+    om = 2pi * 80
+    m = Surferbot.Orbit(m_p = 0.13e-3, xi_m = -0.12 * 0.05, s_n = 2.5e-3 + 0im, s_t = 2.5e-3im, width = 0.05 * 0.05)
+    p = Surferbot.MovingRaftParams(; n = 41, Nz = 24, H = 0.005, ell = 2.0, omega = om, motor = m, nu = 1e-6)
+    sol = Surferbot.moving_raft_solve(p)
+    @test sol.U > 0.01                                    # about 4 cm/s
+    @test abs(sol.balance) < 1e-2 * abs(sol.F_T)          # the mean force balance closes at the returned speed
+    @test sol.balance == Surferbot.evaluate_balance(Surferbot._with_U(p, sol.U)).balance
+end

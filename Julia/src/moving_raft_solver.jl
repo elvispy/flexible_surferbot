@@ -1183,16 +1183,26 @@ function moving_raft_solve(p::MovingRaftParams{T}; U = nothing, Umax = nothing, 
                                     r.D_mean, r.balance)
     end
     G(u) = evaluate_balance(_with_U(p, u)).balance
-    g0 = G(1e-6 * Um)
-    sgn = g0 > 0 ? 1.0 : -1.0              # thrust positive: swims toward +x
-    lo, hi = 0.0, sgn * Um
-    glo, ghi = g0, G(hi)
-    glo * ghi < 0 || error("no root of the mean balance with |U| < $(Um) m/s")
-    a, b = 1e-6 * Um * sgn, hi
-    ga = g0
+    # direction: sign of the balance at rest (friction vanishes there); the friction law is not monotone in U when the
+    # raft surges, because the oscillation adds drag at low speed, so the first stable root is found by scanning
+    sgn = G(0.0) > 0 ? 1.0 : -1.0
+    nscan = 16
+    a = 0.0; ga = sgn * G(0.0)
+    b = NaN
+    for k in 1:nscan
+        c = sgn * Um * k / nscan
+        gc = sgn * G(c)
+        if ga > 0 && gc <= 0
+            b = c; break
+        end
+        a = c; ga = gc
+    end
+    isnan(b) && error("no root of the mean balance with |U| < $(Um) m/s")
+    a *= 1.0
+    ga = sgn * G(a)
     for _ in 1:60
         c = (a + b) / 2
-        gc = G(c)
+        gc = sgn * G(c)
         (ga * gc <= 0) ? (b = c) : (a = c; ga = gc)
         abs(b - a) <= tol * max(abs(c), 1e-12) && break
     end
