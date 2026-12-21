@@ -137,3 +137,12 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
   assumption holds only approximately; at `lambda = 0.005 kg/m` it is 0.05.
 * **Steady waves above `c_min`.** The wave resistance from the pressure integral and from the radiated power agree
   to 4% at 160 raft intervals and both still rise by about 5% between 120 and 160.
+
+### Rectified drag
+
+The mean drag of a surging raft uses the exact cycle average of the quasi-steady Blasius law at the speed `U + |U1| cos(theta)`
+(derivation, claim T5), not the second-order expansion `D + D'' |U1|^2 / 4`. The expansion requires `|U1| << U` and `D''`
+grows like `U^(-1/2)`; for a rotating eccentric mass `|U1|` is of the order of `U`, and the expansion collapsed the self-propelled
+speed to zero at a friction factor of 2. The quasi-steady law itself is questionable at the motor frequency, where the Stokes layer
+(about 60 micrometres at 80 Hz) is much thinner than the Blasius layer (about 1 mm).
+

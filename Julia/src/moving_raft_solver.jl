@@ -1148,8 +1148,17 @@ function evaluate_balance(p::MovingRaftParams{T}; extrapolate::Bool = false, mea
     U1 = surge_U1(p.Fx1, Ft1, pitch, w, m, Dp)
     bw = p.U == 0 ? zeros(p.n) : _friction_weights(xi, p.U; fr...)   # int b f dxi = sum(bw .* f)
     ddD = p.U == 0 ? 0.0 : p.c_P * 0.664 * 0.75 * p.rho * p.d * sqrt(p.nu * L) / sqrt(abs(p.U)) * sign(p.U)
-    Dmean = blasius_D(p.U; fr...) + 0.25 * ddD * abs2(U1) -
-            0.25 * sum(bw .* abs2.(e1))
+    # rectified drag of the surge: exact cycle average of the quasi-steady law at the speed U + |U1| cos(theta); it equals the
+    # expansion D + D'' |U1|^2 / 4 for |U1| << |U| and stays bounded when the surge is as large as the mean speed
+    if p.U == 0
+        Dmean = -0.25 * sum(bw .* abs2.(e1))
+    elseif abs(U1) < 1e-3 * abs(p.U)
+        Dmean = blasius_D(p.U; fr...) + 0.25 * ddD * abs2(U1) - 0.25 * sum(bw .* abs2.(e1))
+    else
+        th = range(0, 2pi; length = 129)[1:128]
+        Dc(u) = sign(u) * blasius_D(abs(u); fr...)
+        Dmean = sum(Dc(p.U + abs(U1) * cos(t)) for t in th) / 128 - 0.25 * sum(bw .* abs2.(e1))
+    end
     # extrapolate: the harmonic thrust is replaced by its first-order Richardson limit (see `extrapolated_thrust`)
     FT = (extrapolate ? extrapolated_thrust(p)[1] : h.F_T) + st.F_s
     # mean_tilt: add the weight term of the mean second-order tilt (A12), implemented for U = 0

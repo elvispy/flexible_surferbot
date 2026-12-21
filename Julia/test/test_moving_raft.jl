@@ -588,3 +588,19 @@ end
     @test abs(sol.balance) < 1e-2 * abs(sol.F_T)          # the mean force balance closes at the returned speed
     @test sol.balance == Surferbot.evaluate_balance(Surferbot._with_U(p, sol.U)).balance
 end
+
+@testset "Moving raft: rectified drag when the surge is as large as the speed" begin
+    # |U1| is of the order of U for a rotating mass. The expansion D + D'' |U1|^2/4 has D'' ~ U^(-1/2) and collapsed the speed to 0 at c_P = 2;
+    # the exact cycle average stays bounded, exceeds D(U), and matches the expansion for a small surge
+    om = 2pi * 80
+    m = Surferbot.Orbit(m_p = 0.13e-3, xi_m = -0.12 * 0.05, s_n = 2.5e-3 + 0im, s_t = 2.5e-3im, width = 0.05 * 0.05)
+    p2 = Surferbot.MovingRaftParams(; n = 41, Nz = 24, H = 0.005, ell = 2.0, omega = om, motor = m, nu = 1e-6, c_P = 2.0)
+    sol = Surferbot.moving_raft_solve(p2)
+    @test sol.U > 0.005
+    fr = (rho = p2.rho, nu = p2.nu, d = p2.d, L = p2.L, alpha = p2.c_P)
+    @test sol.D_mean > Surferbot.blasius_D(sol.U; fr...) * 0.99           # rectification increases the drag (D'' > 0), up to the tilt term
+    ps = Surferbot.MovingRaftParams(; n = 41, Nz = 24, H = 0.02, ell = 2.0, omega = 2pi * 20, nu = 1e-6, U = 0.05,
+        motor = Surferbot.PointMotor(Fn = 1e-6 + 0im, xi_m = 0.0), Fx1 = 1e-4 + 0im)
+    r = Surferbot.evaluate_balance(ps)
+    @test r.D_mean ≈ Surferbot.blasius_D(0.05; rho = ps.rho, nu = ps.nu, d = ps.d, L = ps.L, alpha = ps.c_P) rtol = 0.05
+end
