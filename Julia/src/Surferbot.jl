@@ -15,6 +15,7 @@ include("video.jl")
 include("utils.jl")
 include("moving_raft.jl")
 include("moving_raft_solver.jl")
+include("raft3d/Raft3D.jl")
 
 using .Analysis: beam_asymmetry,
                  beam_edge_metrics,

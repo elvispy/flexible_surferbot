@@ -1,0 +1,31 @@
+# Raft3D, exact limits: static stiffness of a disc (T3D-1, T3D-2) and free-plate frequencies (T3D-3).
+using Test
+using Surferbot
+include("raft3d/thresholds.jl"); include("raft3d/reference.jl"); include("raft3d/helpers.jl")
+const R3 = Surferbot.Raft3D
+
+@testset "T3D-1 static heave stiffness" begin
+    for a in (0.015, 0.025, 0.04)
+        p = R3.Params(; a = a, b = a, rho = 1000.0, g = 9.81, sigma = 0.0722)
+        @test isapprox(R3.static_stiffness(p).heave, heave_stiffness_disc(a, 1000.0, 9.81, 0.0722); rtol = TOL.static_stiffness)
+    end
+end
+
+@testset "T3D-2 static pitch stiffness" begin
+    for a in (0.015, 0.025, 0.04)
+        p = R3.Params(; a = a, b = a, rho = 1000.0, g = 9.81, sigma = 0.0722)
+        @test isapprox(R3.static_stiffness(p).pitch, pitch_stiffness_disc(a, 1000.0, 9.81, 0.0722); rtol = TOL.static_stiffness)
+    end
+end
+
+@testset "T3D-3 free-plate frequencies in vacuum" begin
+    f = R3.plate_frequencies(1.0, 1.0, 0.3; n = 12)
+    @test isapprox(f[1], BESSEL_ROOTS_NU03.m2n0; rtol = TOL.plate_bessel)
+    @test isapprox(f[2], BESSEL_ROOTS_NU03.m0n1; rtol = TOL.plate_bessel)
+    g33 = R3.plate_frequencies(1.0, 1.0, 0.33; n = 12)
+    @test isapprox(g33[1], LEISSA_NU033.m2n0; rtol = TOL.plate_leissa)      # secondary: published value, to be confirmed against Leissa's table
+    for ratio in (1.0, 1.5, 2.0, 3.0)                                      # frequencies do not increase with the basis degree
+        lo = R3.plate_frequencies(1.0, ratio, 0.3; n = 8); hi = R3.plate_frequencies(1.0, ratio, 0.3; n = 12)
+        @test all(hi[1:3] .<= lo[1:3] .+ 1e-9)
+    end
+end
