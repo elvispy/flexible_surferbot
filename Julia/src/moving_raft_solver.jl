@@ -77,6 +77,7 @@ Base.@kwdef struct MovingRaftParams{T<:Real}
     sponge::T = 0.0                      # peak relaxation rate gamma/omega of the absorbing layers (0: none)
     sponge_start::T = 0.5                # layers start at this fraction of the free half-width
     z_growth::Union{Nothing,T} = nothing
+    x_refine::T = 1.0                    # free-surface spacing next to the contact lines, as a fraction of the raft spacing (1: uniform)
     corner_radius::T = 0.12              # defect correction of the contact-line corner within this radius (units of L; 0: off)
 end
 
@@ -178,8 +179,17 @@ function _xgrid(p::MovingRaftParams, ell)
     n = p.n
     dx0 = 1 / (n - 1)
     xr = collect(range(0, 1; length = n)) .- 0.5
-    Nf = ceil(Int, (ell - 0.5) / dx0)
-    xf = 0.5 .+ dx0 .* (1:Nf)
+    if p.x_refine >= 1
+        Nf = ceil(Int, (ell - 0.5) / dx0)
+        xf = 0.5 .+ dx0 .* (1:Nf)
+    else
+        # geometric growth (factor 1.25) from x_refine * dx0 at the contact line to dx0
+        xf = Float64[]; xcur = 0.5; sp = p.x_refine * dx0
+        while xcur < ell
+            xcur += sp; push!(xf, xcur); sp = min(dx0, 1.25 * sp)
+        end
+        Nf = length(xf)
+    end
     xi = vcat(-reverse(xf), xr, xf)
     return xi, Nf + 1, Nf + n
 end

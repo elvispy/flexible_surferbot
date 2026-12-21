@@ -557,6 +557,11 @@ end
     @test d_on < 0.02
     # the corrected solution stays close to the uncorrected one (the correction is a discretisation effect)
     @test thr(81, 0.12) ≈ thr(81, 0.0) rtol = 3e-2
+    # graded free-surface grid (spacing a quarter of the raft spacing at the contact lines, growing by 1.25): the drift falls further
+    thr_g(n) = Surferbot.solve_harmonic(_P(U = 0.0692, n = n, Nz = 24, ell = 2.0, x_refine = 0.25)).F_T
+    d_gr = abs(thr_g(61) - thr_g(121)) / abs(thr_g(121))
+    @test d_gr < 0.01 && d_gr < 0.7 * d_on             # measured 0.55%
+    @test thr_g(121) ≈ thr(121, 0.12) rtol = 5e-3       # same limit as the uniform grid
     # the correction does nothing at U = 0 (no jump of the surface datum)
     @test thr(61, 0.12) != thr(61, 0.0)
 end
