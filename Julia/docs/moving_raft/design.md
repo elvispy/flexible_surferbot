@@ -115,6 +115,7 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
   The remaining error comes from the part of `eta` proportional to `r^2 log r` on the free side, which extends over the
   capillary length (about three to ten cells); including it with its leading term made the solution worse, so it is not
   included. `extrapolated_thrust(p)` and `evaluate_balance(p; extrapolate = true)` give the two-grid Richardson value.
+  The graded grid does not repair the steady problem either: at U = 0.26 the pressure drag over the radiated-power resistance goes from 1.03 to 1.10 between n = 81 and 161 with `x_refine = 0.25` (uniform: 0.94 to 1.03).
   The correction is not used in the steady problem of the weight (slope jumps of order one), where it worsened the agreement of the
   wave resistance with the radiated power. Mirror covariance holds to 1e-6 with the correction (graded vertical stencils).
 * **Mean tilt (A12).** `mean_tilt(p)` solves the time-mean second-order problem at `U = 0`: the free surface
