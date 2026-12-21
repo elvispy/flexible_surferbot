@@ -566,3 +566,13 @@ end
     @test thr(61, 0.12) != thr(61, 0.0)
 end
 
+
+@testset "Moving raft: a purely horizontal oscillating force makes no waves" begin
+    # a horizontal load moves a flat raft along itself: no vertical motion, so no waves and no mean thrust from the wave field;
+    # the normal load of the same size does radiate
+    hx = Surferbot.solve_harmonic(_P(U = 0.0, motor = Surferbot.PointMotor(Fn = 0.0im, xi_m = 0.01), Fx1 = 1e-3 + 0im))
+    hn = Surferbot.solve_harmonic(_P(U = 0.0, motor = Surferbot.PointMotor(Fn = 1e-3 + 0im, xi_m = 0.01)))
+    @test maximum(abs.(hx.eta)) < 1e-9 * maximum(abs.(hn.eta))
+    @test abs(hx.F_T) < 1e-9 * abs(hn.F_T)
+    @test maximum(abs.(hn.eta)) > 1e-6
+end
