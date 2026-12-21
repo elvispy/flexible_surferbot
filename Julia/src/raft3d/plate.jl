@@ -91,3 +91,9 @@ function mean_slope_integrals(p::Params, pm::PlateModes)
     v = [(i == 0 ? 0.0 : i * _disc_moment(i - 1, j, Float64)) * p.b for (i, j) in pm.idx]     # (1/a)(a b) int d_X psi
     return transpose(pm.T) * v
 end
+
+"""int over the planform of psi_k (orthonormal plate basis)."""
+function area_integrals(p::Params, pm::PlateModes)
+    v = [_disc_moment(i, j, Float64) * p.a * p.b for (i, j) in pm.idx]
+    return transpose(pm.T) * v
+end

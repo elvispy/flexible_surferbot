@@ -11,6 +11,7 @@ struct Solution
     P_motor::Float64             # mean power of the normal motor load on the plate
     P_plate_loss::Float64        # Kelvin-Voigt dissipation in the plate
     U1::ComplexF64               # first-order surge amplitude
+    S_surge::ComplexF64          # surge forcing f_t - g ell.a
     heave_amp::Float64           # |w| at the motor
     condZ::Float64
     omega::Float64
@@ -19,8 +20,8 @@ end
 
 """Basis sizes (harmonics, radial orders, plate degree) for a given `p.basis`."""
 function _sizes(p::Params)
-    p.basis === :doubled && return (M = 16, nrad = 12, nplate = 12)
-    return (M = 8, nrad = 6, nplate = 8)
+    p.basis === :doubled && return (M = 16, nrad = 12, nplate = 12, nphi = 32)
+    return (M = 8, nrad = 6, nplate = 8, nphi = 16)
 end
 
 """Friction law D(U) of the raft (Blasius on the elliptical chord, friction factor alpha_f) and its derivative."""
@@ -48,12 +49,12 @@ function solve(p::Params; U::Real = 0.0)
     PB = pressure_basis(sz.M, sz.nrad)
     if p.load === :uniform_pressure
         Bu = PBasis([:smooth], [0], [0])
-        q = quadratic_forms(p, Bu, [ComplexF64(p.p0)]; U = U)
-        return Solution(ComplexF64[], ComplexF64[], ComplexF64[], q.F, q.J, q.W, NaN, 0.0, 0.0im, NaN, NaN, p.omega, U)
+        q = quadratic_forms(p, Bu, [ComplexF64(p.p0)]; U = U, nphi = sz.nphi)
+        return Solution(ComplexF64[], ComplexF64[], ComplexF64[], q.F, q.J, q.W, NaN, 0.0, 0.0im, 0.0im, NaN, NaN, p.omega, U)
     end
     pm = plate_modes(p; n = sz.nplate)
     Bm = coupling_matrix(p, PB, pm)
-    Z = water_block(p, PB; U = U)
+    Z = water_block(p, PB; U = U, nphi = sz.nphi)
     F_m, f_t, psi_m = motor_load(p, pm)
     nw = length(F_m)
     Kp = (p.D / p.a^2) * (1 + im * p.omega * p.tau) * pm.Kt
@@ -61,19 +62,91 @@ function solve(p::Params; U::Real = 0.0)
     S = Kp - p.omega^2 * Mp + transpose(Bm) * (Z \ Bm)
     a = S \ F_m
     c = -(Z \ (Bm * a))
-    q = quadratic_forms(p, PB, c; U = U)
+    q = quadratic_forms(p, PB, c; U = U, nphi = sz.nphi)
     P_motor = 0.5 * real(dot(im * p.omega * a, F_m))
     P_loss = 0.5 * p.omega^2 * p.tau * (p.D / p.a^2) * real(dot(a, pm.Kt * a))
     ell = p.mu * mean_slope_integrals(p, pm) + p.m_p * eval_modes(p, pm, p.x_m, 0.0)[2]
     m_tot = p.mu * pi * p.a * p.b + p.m_p
     _, dD = friction(p, U)
-    U1 = (f_t - p.g * dot(ell, a)) / (im * p.omega * m_tot + dD)
+    S_surge = f_t - p.g * dot(ell, a)
+    U1 = S_surge / (im * p.omega * m_tot + dD)
     heave = abs(dot(psi_m, a))
-    return Solution(a, c, F_m, q.F, q.J, q.W, P_motor, P_loss, U1, heave, cond(Z), p.omega, U)
+    return Solution(a, c, F_m, q.F, q.J, q.W, P_motor, P_loss, U1, S_surge, heave, cond(Z), p.omega, U)
 end
 
 """Water coupling matrix Z at mean speed U for the default pressure basis (used by reciprocity tests)."""
 function Z_matrix(p::Params, U::Real)
     sz = _sizes(p)
-    return water_block(p, pressure_basis(sz.M, sz.nrad); U = U)
+    return water_block(p, pressure_basis(sz.M, sz.nrad); U = U, nphi = sz.nphi)
+end
+
+
+"""
+Steady wave resistance F_s of the weight (steady effective load of the raft at speed U, omega = 0): the steady plate response to the weight
+is loaded through the water block Z_0 at omega = 0, and the force is the steady Parseval form, with prefactor 1/(4 pi^2 rho) = 2 x the oscillating one.
+"""
+function steady_wave_resistance(p::Params, U::Real)
+    sz = _sizes(p)
+    PB = pressure_basis(sz.M, sz.nrad)
+    pm = plate_modes(p; n = sz.nplate)
+    Bm = coupling_matrix(p, PB, pm)
+    Z0 = water_block(p, PB; omega = 0.0, U = U, nphi = sz.nphi)
+    psi_m, _ = eval_modes(p, pm, p.x_m, 0.0)
+    fw = -p.g * (p.mu * area_integrals(p, pm) + p.m_p * psi_m)
+    S = (p.D / p.a^2) * pm.Kt + transpose(Bm) * (Z0 \ Bm)
+    a_s = S \ fw
+    c_s = -(Z0 \ (Bm * a_s))
+    q = quadratic_forms(p, PB, c_s; omega = 0.0, U = U, nphi = sz.nphi)
+    return 2 * q.F
+end
+
+"""Cycle-averaged friction of a raft whose speed is U0 + A cos(theta): the exact average of the quasi-steady law."""
+function mean_friction(p::Params, U0, A; n = 128)
+    s = 0.0
+    for k in 0:n-1
+        s += friction(p, U0 + A * cos(2pi * k / n))[1]
+    end
+    return s / n
+end
+
+"""Chebyshev-type interpolation of a function sampled at `us` (polynomial through the nodes, evaluated by barycentric form)."""
+function _interp(us, vs)
+    n = length(us)
+    w = [prod(us[k] - us[j] for j in 1:n if j != k)^-1 for k in 1:n]
+    return x -> begin
+        for k in 1:n
+            x == us[k] && return vs[k]
+        end
+        num = sum(w[k] * vs[k] / (x - us[k]) for k in 1:n)
+        den = sum(w[k] / (x - us[k]) for k in 1:n)
+        return num / den
+    end
+end
+
+"""
+Mean swimming speed: root U0 > 0 of  F_x(U0) + F_s(U0) - D_bar(U0, |U1|) = 0 (the mean-tilt term W_2 is not yet included), with F_x and the surge forcing interpolated on Chebyshev nodes in U.
+Returns (U0, solution at U0).
+"""
+function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 3)
+    us = [Umax * (1 - cos(pi * (2k - 1) / (2nodes))) / 2 for k in 1:nodes]
+    sols = [solve(p; U = u) for u in us]
+    Fs = _interp(us, [steady_wave_resistance(p, u) for u in us])
+    Fx = _interp(us, [s.Fx for s in sols])
+    Sr = _interp(us, [real(s.S_surge) for s in sols]); Si = _interp(us, [imag(s.S_surge) for s in sols])
+    m_tot = p.mu * pi * p.a * p.b + p.m_p
+    balance(U) = begin
+        S = complex(Sr(U), Si(U))
+        A = abs(S / (im * p.omega * m_tot + friction(p, U)[2]))
+        Fx(U) + Fs(U) - mean_friction(p, U, A)
+    end
+    lo, hi = 1e-6, Umax
+    flo, fhi = balance(lo), balance(hi)
+    flo > 0 || return (0.0, solve(p; U = 0.0))
+    fhi < 0 || return (NaN, solve(p; U = Umax))
+    for _ in 1:80
+        mid = (lo + hi) / 2
+        balance(mid) > 0 ? (lo = mid) : (hi = mid)
+    end
+    U0 = (lo + hi) / 2
+    return (U0, solve(p; U = U0))
 end
