@@ -23,6 +23,7 @@ include("test_edge_bc_physics.jl")
 include("test_system_residual.jl")
 include("test_beam_bcs.jl")
 include("test_symmetry.jl")
+include("test_moving_raft.jl")
 
 include("solve_cache.jl")
 include("test_depth_convergence.jl")
