@@ -8,6 +8,7 @@ a basis whose Fourier transforms are closed-form Bessel expressions, the water e
 module Raft3D
 
 using LinearAlgebra
+using Statistics
 using QuadGK
 using SpecialFunctions
 
@@ -44,5 +45,7 @@ capillary_length(p::Params) = sqrt(p.sigma / (p.rho * p.g))
 
 include("statics.jl")
 include("plate.jl")
+include("water.jl")
+include("solve.jl")
 
 end # module

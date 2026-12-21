@@ -7,9 +7,9 @@ const SURFERBOT = (
 )
 # Keyword sets for Raft3D.Params (the disc design of the user directive; the strip case keeps the 2D reference a)
 const SURFERBOT_DISC_KW = (a = 0.025, b = 0.025, H = SURFERBOT.H, rho = SURFERBOT.rho, nu = SURFERBOT.nu, sigma = SURFERBOT.sigma, g = SURFERBOT.g,
-    D = 1e3, nu_p = 0.3, mu = SURFERBOT.mass / (pi * 0.025^2) , tau = 0.0, m_p = SURFERBOT.m_M, r_e = SURFERBOT.r_M,
+    D = 1e3, nu_p = 0.3, mu = (SURFERBOT.mass - SURFERBOT.m_M) / (pi * 0.025^2), tau = 0.0, m_p = SURFERBOT.m_M, r_e = SURFERBOT.r_M,
     h_m = 0.0, x_m = SURFERBOT.xM_over_L * SURFERBOT.L, omega = 2pi * SURFERBOT.f, alpha_f = 1.0, motor = :point)
-const SURFERBOT_STRIP_KW = merge(SURFERBOT_DISC_KW, (mu = SURFERBOT.mass / (SURFERBOT.L * SURFERBOT.d), motor = :line))
+const SURFERBOT_STRIP_KW = merge(SURFERBOT_DISC_KW, (mu = (SURFERBOT.mass - SURFERBOT.m_M) / (SURFERBOT.L * SURFERBOT.d), motor = :line))
 omega_ref() = 2pi * SURFERBOT.f
 lambda_ref() = SURFERBOT.mass / SURFERBOT.L          # linear density used in the 2D model
 "Flexural parameter of the manuscript, kappa = EI/(lambda L^4 omega^2), as EI = D d for a strip of width d."
