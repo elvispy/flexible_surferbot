@@ -14,7 +14,7 @@ cd scripts && julia --project=. -e 'using Pkg; Pkg.instantiate()'   # the plotti
 | `src/` | The package. `Surferbot.jl` holds the types and the solver; `fd.jl` the finite-difference operators; `modal.jl` the modal reduction; `postprocess.jl` thrust and radiation stress; `video.jl` the renderer. |
 | `scripts/` | Sweeps, post-processing and figure scripts. Separate environment, because they pull in CairoMakie. |
 | `test/` | The suite CI runs. |
-| `experiments/` | Scratch work. No guarantee that anything here keeps working. |
+| `experiments/` | Scratch work, run with `--project=scripts`. No guarantee that anything here keeps working. |
 | `output/` | Generated figures, sweep data, and the rendered derivations document. |
 
 ## One solve

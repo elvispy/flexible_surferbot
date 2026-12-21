@@ -10,6 +10,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # One CPU target on every runner, so the cached precompiled code is reused.
+      JULIA_CPU_TARGET: haswell
     strategy:
       fail-fast: false
       matrix:

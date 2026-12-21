@@ -2122,7 +2122,7 @@ uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
 version = "7.8.3+2"
 
 [[deps.Surferbot]]
-deps = ["CSV", "Dates", "DelimitedFiles", "FFTW", "FiniteDifferences", "ForwardDiff", "JLD2", "JSON", "LaTeXStrings", "LinearAlgebra", "LinearSolve", "Plots", "Printf", "QuadGK", "SHA", "SparseArrays", "SpecialFunctions", "Statistics"]
+deps = ["Dates", "DelimitedFiles", "ForwardDiff", "JLD2", "JSON", "LaTeXStrings", "LinearAlgebra", "LinearSolve", "Plots", "Printf", "QuadGK", "SparseArrays", "SpecialFunctions", "Statistics"]
 path = ".."
 uuid = "47375c33-a407-4615-9edd-1a89c86d239f"
 version = "0.0.0"
