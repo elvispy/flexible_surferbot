@@ -127,10 +127,10 @@ end
 Mean swimming speed: root U0 > 0 of  F_x(U0) + F_s(U0) - D_bar(U0, |U1|) = 0 (the mean-tilt term W_2 is not yet included), with F_x and the surge forcing interpolated on Chebyshev nodes in U.
 Returns (U0, solution at U0).
 """
-function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 3)
+function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 2)
     us = [Umax * (1 - cos(pi * (2k - 1) / (2nodes))) / 2 for k in 1:nodes]
     sols = [solve(p; U = u) for u in us]
-    Fs = _interp(us, [steady_wave_resistance(p, u) for u in us])
+    Fs_mid = steady_wave_resistance(p, us[end ÷ 2 + 1]); Fs = U -> Fs_mid * U / us[end ÷ 2 + 1]     # F_s is close to linear in U and vanishes at rest
     Fx = _interp(us, [s.Fx for s in sols])
     Sr = _interp(us, [real(s.S_surge) for s in sols]); Si = _interp(us, [imag(s.S_surge) for s in sols])
     m_tot = p.mu * pi * p.a * p.b + p.m_p
@@ -148,5 +148,22 @@ function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 3)
         balance(mid) > 0 ? (lo = mid) : (hi = mid)
     end
     U0 = (lo + hi) / 2
-    return (U0, solve(p; U = U0))
+    # polish with exact solves: Newton steps using the slope of the interpolated balance
+    s = solve(p; U = U0)
+    exact(U, s) = s.Fx + steady_wave_resistance(p, U) - mean_friction(p, U, abs(s.U1))
+    for _ in 1:5
+        r = exact(U0, s)
+        h = 1e-4 * U0
+        slope = (balance(U0 + h) - balance(U0 - h)) / (2h)
+        abs(r) <= 2e-7 * abs(s.Fx) && break
+        U0 = max(U0 - r / slope, 1e-6)
+        s = solve(p; U = U0)
+    end
+    return (U0, s)
+end
+
+"""Minimum phase speed of linear capillary-gravity waves on depth H (the critical speed of the mean problem)."""
+function c_min(p::Params)
+    qs = range(50.0, 3000.0, length = 6000)
+    return minimum(sqrt((p.g + p.sigma * q^2 / p.rho) * tanh(q * p.H) / q) for q in qs)
 end
