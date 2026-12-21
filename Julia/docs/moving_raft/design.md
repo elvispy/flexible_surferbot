@@ -143,6 +143,6 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
 The mean drag of a surging raft uses the exact cycle average of the quasi-steady Blasius law at the speed `U + |U1| cos(theta)`
 (derivation, claim T5), not the second-order expansion `D + D'' |U1|^2 / 4`. The expansion requires `|U1| << U` and `D''`
 grows like `U^(-1/2)`; for a rotating eccentric mass `|U1|` is of the order of `U`, and the expansion collapsed the self-propelled
-speed to zero at a friction factor of 2. The quasi-steady law itself is questionable at the motor frequency, where the Stokes layer
+speed to zero at a friction factor of 2. The exact average is a model choice, an upper estimate of the rectified drag (the oscillating part sits in a Stokes layer whose leading response is linear and adds no mean drag), and the surge amplitude still uses the linearised damping `D'(U)`, adequate when `omega m >> D'`. The quasi-steady law itself is questionable at the motor frequency, where the Stokes layer
 (about 60 micrometres at 80 Hz) is much thinner than the Blasius layer (about 1 mm).
 
