@@ -351,8 +351,16 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false, mean = not
     Dr1 = emb(1, :raft); Dr2 = emb(2, :raft)
     Da1 = emb(1, :all); Da2 = emb(2, :all)
     # one-sided outer slopes at the contact nodes (free-side stencils)
+    # one-sided slope of the free surface at the contact nodes: three points. The surface next to a contact line contains
+    # y^2 log|y| (appendix, contact-line corner), for which this stencil has error O(h) without the logarithm and a small constant
+    # (at U = 0 there is no corner, c = 0, and the higher-order stencil is kept)
     Lout = _embed(_D(xi[Lf], 1, ooa), collect(Lf), iL:iL, Nx)
     Rout = _embed(_D(xi[Rf], 1, ooa), collect(Rf), iR:iR, Nx)
+    if U != 0
+        L3 = (iL - 2):iL; R3 = iR:(iR + 2)
+        Lout = _embed(_D(xi[L3], 1, 2), collect(L3), iL:iL, Nx)
+        Rout = _embed(_D(xi[R3], 1, 2), collect(R3), iR:iR, Nx)
+    end
     Ix = sparse(1.0I, Nx, Nx)
 
     # ---- loads on the raft

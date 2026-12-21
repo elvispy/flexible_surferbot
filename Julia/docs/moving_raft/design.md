@@ -109,6 +109,10 @@ absorbing layers (`sponge`) in the steady surface rows: at `U = 0.26 m/s`, `ell 
   correction (`corner_radius`, default 0.12 `L`, harmonic problem only) lowers the drift at 0.3 `c_min` from 2.5% to
   1.5% between 60 and 120 raft intervals; it adds to the corner function `S = Re(zeta log zeta)/pi` of the
   derivation (appendix on the contact-line corner) the residual of the discrete rows times the jump `c = U [eta_xi]`.
+  At `U != 0` the free-surface slope at the contact nodes uses a three-point one-sided stencil, not the high-order one: next to the
+  contact line the surface contains `y^2 log|y|` (derivation, claim W6), for which the three-point stencil has an error of
+  `O(h)` without the logarithm. With it the drift at 0.3 `c_min` between 60 and 120 raft intervals is 0.55% on the uniform grid
+  (1.5% with the high-order stencil); the graded grid gives the same 0.55%.
   A graded free-surface grid (`x_refine = 0.25`: spacing a quarter of the raft spacing at the contact lines, growing by
   1.25 per node) lowers the drift between 60 and 120 raft intervals to 0.55%; `x_refine = 0.125` is not better (0.96%).
   It is opt-in, because tests that compare with the uniform-grid tethered solver assume a uniform grid.
