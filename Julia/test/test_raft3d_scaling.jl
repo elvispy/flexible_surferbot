@@ -30,7 +30,7 @@ end
     @test issorted(U)
     for (r, A) in zip(res, amps)
         p = design(m_p_scale = A); U0, s = r
-        bal = s.Fx + R3.steady_wave_resistance(p, U0) - R3.mean_friction(p, U0, abs(s.U1))
+        bal = s.Fx + s.W2 + R3.steady_wave_resistance(p, U0) - R3.mean_friction(p, U0, abs(s.U1))
         @test abs(bal) <= 1e-5 * s.Fx
     end
     @test log(U[3] / U[1]) / log(4.0) > 4 / 3

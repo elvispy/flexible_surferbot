@@ -35,3 +35,15 @@ end
     @test off > 0
     @test abs(R3.solve(design(x_m = 0.0, tangential_load = false); U = 0.0).Fx) <= TOL.zero_force * off
 end
+
+@testset "Mean tilt force of a rigid raft equals the mean pitch moment over the static pitch stiffness" begin
+    p = design(D = 1e6)
+    s = R3.solve(p; U = 0.0)
+    pm = R3.plate_modes(p; n = R3._sizes(p).nplate)
+    dw = dot(R3.eval_modes(p, pm, p.x_m, 0.0)[2], s.a)
+    s_n = p.r_e; s_t = -im * p.r_e
+    Fn2 = -0.5 * p.m_p * p.omega^2 * real(dw * conj(s_t))
+    chi2 = 0.5 * p.m_p * (p.h_m * p.omega^2 - p.g) * real(s_n * conj(dw))
+    theta2 = (Fn2 * p.x_m - chi2) / R3.static_stiffness(p).pitch
+    @test isapprox(s.W2, -p.g * (p.mu * pi * p.a * p.b + p.m_p) * theta2; rtol = 2e-2)
+end
