@@ -10,6 +10,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [core, raft3d, optim, moving, balance]
+    name: test (${{ matrix.group }})
     steps:
       - uses: actions/checkout@v4
 
@@ -27,5 +32,7 @@ jobs:
           project: Julia
 
       - uses: julia-actions/julia-runtest@v1
+        env:
+          TEST_GROUP: ${{ matrix.group }}
         with:
           project: Julia

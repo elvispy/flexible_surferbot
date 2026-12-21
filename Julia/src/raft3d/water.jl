@@ -31,22 +31,42 @@ function pressure_basis(M::Integer, nrad::Integer)
     return PBasis(kind, n, m)
 end
 
-"""Horizontal Fourier transform of the basis functions at (kappa, beta): fills out[j] (length(B))."""
-function transforms!(out::AbstractVector{ComplexF64}, B::PBasis, a, b, kappa, beta)
-    J = Dict{Int,Float64}()
-    jv(k) = get!(J, k) do
-        besselj(k, kappa)
+"""J_0..J_nmax at x by upward recurrence (stable for x >= nmax) or direct evaluation (x < nmax)."""
+function _bessel_table!(Jt::Vector{Float64}, nmax::Integer, x::Float64)
+    if x >= nmax
+        Jt[1] = besselj0(x); nmax >= 1 && (Jt[2] = besselj1(x))
+        for n in 1:nmax-1
+            Jt[n+2] = 2n / x * Jt[n+1] - Jt[n]
+        end
+    else
+        for n in 0:nmax
+            Jt[n+1] = besselj(n, x)
+        end
     end
+    return Jt
+end
+
+"""Per-ray coefficients (-i)^m cos(m beta) of the transforms."""
+_ray_coeffs(B::PBasis, beta) = ComplexF64[(-im)^B.m[j] * cos(B.m[j] * beta) for j in 1:length(B)]
+
+function _fill!(out, B::PBasis, a, b, kappa, cb, Jt)
+    nmax = maximum(max.(B.n .+ 1, B.m))
+    _bessel_table!(Jt, nmax, kappa)
     for j in 1:length(B)
-        m = B.m[j]; c = cos(m * beta); ph = (-im)^m
         if B.kind[j] === :smooth
-            n = B.n[j]
-            out[j] = 2pi * a * b * ph * (-1)^((n - m) ÷ 2) * jv(n + 1) / kappa * c
+            n = B.n[j]; m = B.m[j]
+            out[j] = 2pi * a * b * (-1)^((n - m) ÷ 2) * Jt[n+2] / kappa * cb[j]
         else
-            out[j] = 2pi * ph * jv(m) * c
+            out[j] = 2pi * Jt[B.m[j]+1] * cb[j]
         end
     end
     return out
+end
+
+"""Horizontal Fourier transform of the basis functions at (kappa, beta): fills out[j] (length(B))."""
+function transforms!(out::AbstractVector{ComplexF64}, B::PBasis, a, b, kappa, beta)
+    Jt = zeros(maximum(max.(B.n .+ 1, B.m)) + 1)
+    return _fill!(out, B, a, b, kappa, _ray_coeffs(B, beta), Jt)
 end
 
 # --- radial quadrature along a ray -------------------------------------------------------------------------------------------
@@ -149,8 +169,9 @@ function water_block(p::Params, B::PBasis; omega = p.omega, U = 0.0, nphi::Integ
         qs, ws, Qmax = ray_nodes(p, phi, omega, U, r; qa_max = qa_max)
         Phi = Matrix{ComplexF64}(undef, np_, length(qs))
         wq = Vector{ComplexF64}(undef, length(qs))
+        cb = _ray_coeffs(B, beta); Jt = zeros(maximum(max.(B.n .+ 1, B.m)) + 1)
         for (i, q) in enumerate(qs)
-            transforms!(row, B, p.a, p.b, q * r, beta)
+            _fill!(row, B, p.a, p.b, q * r, cb, Jt)
             Phi[:, i] = row
             wq[i] = ws[i] * q / (p.rho * Lambda(p, q, phi, omega, U)) * wphi / (2pi)^2
         end
@@ -179,8 +200,9 @@ function quadratic_forms(p::Params, B::PBasis, c::AbstractVector; omega = p.omeg
         r = sqrt(p.a^2 * cos(phi)^2 + p.b^2 * sin(phi)^2)
         beta = atan(p.b * sin(phi), p.a * cos(phi))
         qs, ws, _ = ray_nodes(p, phi, omega, U, r; qa_max = qa_max)
+        cb = _ray_coeffs(B, beta); Jt = zeros(maximum(max.(B.n .+ 1, B.m)) + 1)
         for (i, q) in enumerate(qs)
-            transforms!(row, B, p.a, p.b, q * r, beta)
+            _fill!(row, B, p.a, p.b, q * r, cb, Jt)
             ph = sum(c[j] * row[j] for j in 1:length(B))
             L = Lambda(p, q, phi, omega, U)
             w = ws[i] * q * wphi / (8pi^2 * p.rho) * imag(L) * abs2(ph) / abs2(L)
