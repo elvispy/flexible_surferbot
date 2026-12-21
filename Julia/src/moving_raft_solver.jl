@@ -194,6 +194,9 @@ function _xgrid(p::MovingRaftParams, ell)
     return xi, Nf + 1, Nf + n
 end
 
+"Entries `(columns, values)` of row `i` from the transpose `Mt = sparse(transpose(M))` (row access of a CSC matrix without indexing)."
+_rz(Mt, i) = (r = nzrange(Mt, i); (rowvals(Mt)[r], nonzeros(Mt)[r]))
+
 """
     _D(x, q, ooa)
 
@@ -396,6 +399,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false, mean = not
     hv = repeat(hv0, Nx)
     Dxx = kron(_D(xi, 2, ooa), sparse(1.0I, Nz, Nz))
     Lap = Dxx + Diagonal(1 ./ hv .^ 2) * (Dzz1 + zfac * Dz1)
+    Lap_t = sparse(transpose(Lap)); Dz1_t = sparse(transpose(Dz1))
     for ix in 1:Nx, iz in 1:Nz
         row = ph(ix, iz)
         out_edge = U > 0 ? 1 : Nx
@@ -410,7 +414,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false, mean = not
         elseif iz == 1
             add!(row, pz(ix, iz), 1.0)
         elseif iz < Nz
-            cols, vals = findnz(Lap[row, :])
+            cols, vals = _rz(Lap_t, row)
             for (c, v) in zip(cols, vals)
                 add!(row, c, v)
             end
@@ -460,7 +464,7 @@ function assemble_harmonic(p::MovingRaftParams; steady::Bool = false, mean = not
     # ---- phi_z block: (Dz phi)_p - h_p phi_z,p = 0
     for ix in 1:Nx, iz in 1:Nz
         row = pz(ix, iz)
-        cs, vs = findnz(Dz1[ph(ix, iz), :])
+        cs, vs = _rz(Dz1_t, ph(ix, iz))
         for (c, v) in zip(cs, vs); add!(row, c, v); end
         add!(row, pz(ix, iz), -hv0[iz])
     end
