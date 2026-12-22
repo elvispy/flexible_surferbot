@@ -49,4 +49,26 @@ _inner(a) = [(a * r * cos(t), a * r * sin(t)) for r in 0.05:0.1:0.95 for t in 0.
     @testset "Source tilt force is converged in the basis" begin
         @test W2src(R3s.Params(); U = 0.02) ≈ W2src(p; U = 0.02) rtol = 0.01
     end
+
+    @testset "Second-order contact-line ring load is negligible in the tilt force" begin
+        # line load rho U^2 n_x Re(conj(eta_edge) ring) / (2 sigma) on the disc edge, ring = first-order line force per length
+        q = R3s.Params()
+        sq = R3s._sizes(q); Bq = R3s.pressure_basis(sq.M, sq.nrad); pq = R3s.plate_modes(q; n = sq.nplate)
+        U = 0.03
+        s = R3s.solve(q; U = U)
+        F2 = zeros(size(pq.T, 2))
+        nt = 128
+        for it in 1:nt
+            t = 2pi * (it - 0.5) / nt
+            psi = R3s.eval_modes(q, pq, q.a * cos(t), q.a * sin(t))[1]
+            ring = sum(s.c[j] * cos(Bq.m[j] * t) for j in 1:length(Bq) if Bq.kind[j] === :ring) / q.a
+            load = q.rho * U^2 * cos(t) * real(conj(dot(psi, s.a)) * ring) / (2 * q.sigma)
+            F2 .+= load .* psi .* (q.a * 2pi / nt)
+        end
+        Bm = R3s.coupling_matrix(q, Bq, pq)
+        Z0 = R3s.water_block(q, Bq; omega = 0.0, nphi = sq.nphi)
+        S0 = (q.D / q.a^2) * pq.Kt + transpose(Bm) * (Z0 \ Bm)
+        ell = q.mu * R3s.mean_slope_integrals(q, pq) + q.m_p * R3s.eval_modes(q, pq, q.x_m, 0.0)[2]
+        @test abs(q.g * dot(ell, real.(S0 \ F2))) < 1e-3 * abs(R3s.mean_tilt_force(q, s))
+    end
 end

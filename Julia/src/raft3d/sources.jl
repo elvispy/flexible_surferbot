@@ -92,7 +92,8 @@ end
 
 """Quadrature points on the half plane y > 0 around the raft, under it and out to where the static meniscus has decayed; weights count both halves."""
 function _source_grid(p::Params; nr = 24, nt = 16)
-    rmax = 1 + 8 * sqrt(p.sigma / (p.rho * p.g)) / min(p.a, p.b)
+    # ponytail: the meniscus is followed to at most 5 raft radii; only rafts much smaller than the capillary length need more
+    rmax = min(1 + 8 * capillary_length(p) / min(p.a, p.b), 5.0)
     xg, wg = _gl(nr)
     x = Float64[]; y = Float64[]; w = Float64[]
     for (lo, hi) in ((0.0, 1.0), (1.0, rmax)), (xi, wi) in zip(xg, wg), it in 1:nt

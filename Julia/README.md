@@ -92,6 +92,27 @@ script that produced it. `bare = true` drops the axes, labels and margins, and
 cover artwork. `depth` extends the fluid below the surface so a frame can be made
 taller without changing the vertical exaggeration.
 
+## Finite-width raft
+
+`Surferbot.Raft3D` solves an untethered raft of elliptical planform (a disc by default) with a spectral Galerkin method.
+
+```julia
+using Surferbot
+p = Surferbot.Raft3D.Params()            # semi-axes a, b, rigidity D, motor position x_m, ...
+U, solution = Surferbot.Raft3D.speed(p)  # mean swimming speed, m/s
+```
+
+Compared with the SurferBot measurements of Rhee et al. (2022), using an ellipse with the 5 cm x 3 cm footprint:
+
+| | model | measured |
+|---|---|---|
+| rear edge, peak to peak | 90 um | about 125 um |
+| front edge, peak to peak | 23 um | about 25 um |
+| speed | 5.3 cm/s | 1.8 +- 0.3 cm/s |
+
+The speed is three times the measured one and the cause is not known. A disc of 5 cm diameter gives 2.1 cm/s, but it is not the
+shape of the device. The second-order contact-line ring load is not included; a test bounds its effect below 0.1 % of the mean tilt force.
+
 ## Tests
 
 ```bash
