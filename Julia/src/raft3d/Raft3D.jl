@@ -29,7 +29,7 @@ Base.@kwdef struct Params
     tau::Float64 = 0.0            # Kelvin-Voigt time
     m_p::Float64 = 0.13e-3        # motor eccentric mass
     r_e::Float64 = 2.5e-3         # eccentric radius
-    h_m::Float64 = 0.0            # motor height above the midplane
+    h_m::Float64 = 0.0            # motor height above the midplane; not measured for the SurferBot
     x_m::Float64 = -0.006         # motor position along the axis
     omega::Float64 = 2pi * 80
     alpha_f::Float64 = 1.0        # friction factor

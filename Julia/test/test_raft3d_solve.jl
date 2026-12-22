@@ -1,4 +1,5 @@
 # Raft3D, first-order solve: radiated power (T3D-5), power balance (T3D-6), reciprocity and mirror symmetry (T3D-7), symmetry (T3D-11).
+# These are identities of the discretisation: they catch coding errors and cannot tell whether the physical model is right.
 using Test, LinearAlgebra
 using Surferbot
 include("raft3d/thresholds.jl"); include("raft3d/reference.jl"); include("raft3d/helpers.jl")
