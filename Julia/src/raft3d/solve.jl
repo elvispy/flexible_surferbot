@@ -45,9 +45,10 @@ end
 
 """
 Solve the first-order problem at mean speed U. Returns a `Solution`. For `load = :uniform_pressure` the pressure p0 is
-prescribed on the planform (no plate) and only the power forms are computed.
+prescribed on the planform (no plate) and only the power forms are computed. `W2`, if given, replaces the computed mean tilt
+force, which is most of the cost of a solve.
 """
-function solve(p::Params; U::Real = 0.0)
+function solve(p::Params; U::Real = 0.0, W2 = nothing)
     sz = _sizes(p)
     PB = pressure_basis(sz.M, sz.nrad)
     if p.load === :uniform_pressure
@@ -75,7 +76,7 @@ function solve(p::Params; U::Real = 0.0)
     U1 = S_surge / (im * p.omega * m_tot + dD)
     heave = abs(dot(psi_m, a))
     sol0 = Solution(a, c, F_m, q.F, q.J, q.W, P_motor, P_loss, U1, S_surge, 0.0, heave, cond(Z), p.omega, U)
-    W2 = mean_tilt_force(p, sol0)
+    W2 === nothing && (W2 = mean_tilt_force(p, sol0))
     return Solution((f == :W2 ? W2 : getfield(sol0, f) for f in fieldnames(Solution))...)
 end
 
@@ -177,14 +178,16 @@ function _interp(us, vs)
 end
 
 """
-Mean swimming speed: root U0 > 0 of  F_x(U0) + F_s(U0) - D_bar(U0, |U1|) = 0 plus W_2(U0), with F_x and the surge forcing interpolated on Chebyshev nodes in U.
-Returns (U0, solution at U0).
+Mean swimming speed: root U0 > 0 of  F_x(U0) + F_s(U0) - D_bar(U0, |U1|) = 0 plus W_2(U0), with F_x, W_2 and the surge forcing interpolated on Chebyshev nodes in U.
+W_2 is computed at the nodes only (it is smooth in U and a small part of the balance). Returns (U0, solution at U0).
 """
 function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 2)
     us = [Umax * (1 - cos(pi * (2k - 1) / (2nodes))) / 2 for k in 1:nodes]
     sols = [solve(p; U = u) for u in us]
     Fs_mid = steady_wave_resistance(p, us[end ÷ 2 + 1]); Fs = U -> Fs_mid * U / us[end ÷ 2 + 1]     # F_s is close to linear in U and vanishes at rest
     Fx = _interp(us, [s.Fx + s.W2 for s in sols])
+    W2 = _interp(us, [s.W2 for s in sols])
+    at(U) = solve(p; U = U, W2 = W2(U))
     Sr = _interp(us, [real(s.S_surge) for s in sols]); Si = _interp(us, [imag(s.S_surge) for s in sols])
     m_tot = p.mu * pi * p.a * p.b + p.m_p
     balance(U) = begin
@@ -194,23 +197,23 @@ function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 2)
     end
     lo, hi = 1e-6, Umax
     flo, fhi = balance(lo), balance(hi)
-    flo > 0 || return (0.0, solve(p; U = 0.0))
-    fhi < 0 || return (NaN, solve(p; U = Umax))
+    flo > 0 || return (0.0, at(0.0))
+    fhi < 0 || return (NaN, at(Umax))
     for _ in 1:80
         mid = (lo + hi) / 2
         balance(mid) > 0 ? (lo = mid) : (hi = mid)
     end
     U0 = (lo + hi) / 2
     # polish with exact solves: Newton steps using the slope of the interpolated balance
-    s = solve(p; U = U0)
+    s = at(U0)
     exact(U, s) = s.Fx + s.W2 + steady_wave_resistance(p, U) - mean_friction(p, U, abs(s.U1))
     for _ in 1:5
         r = exact(U0, s)
         h = 1e-4 * U0
         slope = (balance(U0 + h) - balance(U0 - h)) / (2h)
-        abs(r) <= 2e-7 * abs(s.Fx) && break
+        abs(r) <= 5e-6 * abs(s.Fx) && break      # the relative error in U0 is about r / Fx
         U0 = max(U0 - r / slope, 1e-6)
-        s = solve(p; U = U0)
+        s = at(U0)
     end
     return (U0, s)
 end
