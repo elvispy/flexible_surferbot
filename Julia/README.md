@@ -110,7 +110,10 @@ Compared with the SurferBot measurements of Rhee et al. (2022), using an ellipse
 | front edge, peak to peak | 23 um | about 25 um |
 | speed | 5.3 cm/s | 1.8 +- 0.3 cm/s |
 
-The speed is three times the measured one and the cause is not known. A disc of 5 cm diameter gives 2.1 cm/s, but it is not the
+The speed is three times the measured one. At the measured speed the model's thrust (71 uN) and rear-wave decay rate
+(0.39 per cm) agree with their estimates (83 uN, 0.41 per cm), while the laminar flat-plate friction law gives only 20 uN of drag.
+The drag closure is therefore the weak part; a friction factor `alpha_f` of 3.4 reproduces the speed, and it is left at 1 rather
+than fitted. The front wave is also much weaker in the model (10 um) than in their fit (138 um), unexplained. A disc of 5 cm diameter gives 2.1 cm/s, but it is not the
 shape of the device. The second-order contact-line ring load is not included; a test bounds its effect below 0.1 % of the mean tilt force.
 
 ## Tests

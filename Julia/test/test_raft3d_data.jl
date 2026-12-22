@@ -33,7 +33,17 @@ end
     peak_to_peak(x) = 2 * abs(dot(R3.eval_modes(p, pm, x, 0.0)[1], s.a))
     @test isapprox(peak_to_peak(-p.a), 125e-6; rtol = TOL.amp_rel_rhee)     # rear edge, motor side
     @test isapprox(peak_to_peak(p.a), 25e-6; rtol = TOL.amp_rel_rhee)       # front edge
-    # Known failure: with the real footprint the speed is about 5.3 cm/s against 1.8 +- 0.3 measured.
+    # At the measured speed: thrust against the wave-asymmetry estimate of Rhee et al. (83 uN), and the decay of the rear wave
+    # against their fit (0.41 +- 0.04 per cm).
+    at = R3.solve(p; U = 0.018)
+    @test isapprox(at.Fx + at.W2, 83e-6; rtol = TOL.amp_rel_rhee)
+    sz = R3._sizes(p); B = R3.pressure_basis(sz.M, sz.nrad)
+    d = collect(range(0.005, 0.035, length = 61))
+    eta = abs.(R3.first_order_fields(p, B, at, -(p.a .+ d), fill(1e-9, length(d)), p.a + 0.04)[:, 1])
+    decay = (hcat(ones(length(d)), -d) \ log.(eta))[2] / 100           # per cm
+    @test 0.37 <= decay <= 0.45
+    # Known failure: with the real footprint the speed is about 5.3 cm/s against 1.8 +- 0.3 measured. Thrust and waves agree,
+    # so the laminar flat-plate friction is too small: a factor alpha_f of about 3.4 would give the measured speed.
     @test_broken 0.018 / TOL.speed_factor <= U0 <= 0.018 * TOL.speed_factor
 end
 
