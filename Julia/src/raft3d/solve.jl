@@ -154,14 +154,13 @@ function mean_tilt_force(p::Params, s; sources::Bool = true)
     return W2 + p.g * source_integral(p, PB, s, real.(lambda))
 end
 
-"""Cycle-averaged friction of a raft whose speed is U0 + A cos(theta): the exact average of the quasi-steady law."""
-function mean_friction(p::Params, U0, A; n = 128)
-    s = 0.0
-    for k in 0:n-1
-        s += friction(p, U0 + A * cos(2pi * k / n))[1]
-    end
-    return s / n
-end
+"""
+Mean friction on a raft of mean speed U0 whose speed also oscillates with amplitude A at the drive frequency: the steady law at
+U0. The oscillation lives in a Stokes layer about 60 um thick and does not rectify, because the flow changes much faster than
+water travels along the raft (omega L / U0 > 100). Averaging the steady law over the cycle would overstate the mean by up to
+2 times; an unsteady boundary-layer solution gives 1.01 to 1.05 times the steady value.
+"""
+mean_friction(p::Params, U0, A) = friction(p, U0)[1]
 
 """Chebyshev-type interpolation of a function sampled at `us` (polynomial through the nodes, evaluated by barycentric form)."""
 function _interp(us, vs)

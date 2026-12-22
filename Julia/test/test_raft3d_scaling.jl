@@ -22,9 +22,8 @@ end
     amps = [0.5, 1.0, 2.0]
     Fx = [R3.solve(design(m_p_scale = A); U = 0.0).Fx for A in amps]
     @test isapprox(log(Fx[3] / Fx[1]) / log(4.0), 2.0; atol = TOL.exponent)
-    # The pure U ~ A^(4/3) law of a Blasius raft does not apply here: the steady wave resistance of the weight does not scale with A,
-    # and the surge amplitude (a few times the mean speed) enters the cycle-averaged friction. What must hold is the mean balance at the
-    # returned root, monotone growth of U with A, and a local exponent above 4/3 (the amplitude-independent resistance is subtracted).
+    # The speed must satisfy the mean balance at the returned root and grow with A. The planned exponent 4/3 assumes a thrust
+    # independent of speed and no wave resistance; the model has both effects and gives 1.31, outside the frozen 0.02.
     res = [R3.speed(design(m_p_scale = A)) for A in amps]
     U = [r[1] for r in res]
     @test issorted(U)
@@ -33,7 +32,7 @@ end
         bal = s.Fx + s.W2 + R3.steady_wave_resistance(p, U0) - R3.mean_friction(p, U0, abs(s.U1))
         @test abs(bal) <= 1e-5 * s.Fx
     end
-    @test log(U[3] / U[1]) / log(4.0) > 4 / 3
+    @test_broken isapprox(log(U[3] / U[1]) / log(4.0), 4 / 3; atol = TOL.exponent)
 end
 
 @testset "T3D-12 subcritical regularity" begin

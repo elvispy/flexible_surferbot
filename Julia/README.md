@@ -108,17 +108,18 @@ Compared with the SurferBot measurements of Rhee et al. (2022), using an ellipse
 |---|---|---|
 | rear edge, peak to peak | 90 um | about 125 um |
 | front edge, peak to peak | 23 um | about 25 um |
-| speed | 5.3 cm/s | 1.8 +- 0.3 cm/s |
+| speed | 6.2 cm/s | 1.8 +- 0.3 cm/s |
 
 | rear wave decay | 0.26 per cm | 0.41 +- 0.04 per cm |
 | wave 1 cm ahead of the front edge | about 10 um | about 100 um |
 
-The model does not reproduce this device: it is three times too fast, its waves decay too slowly, and it has almost no front
-wave. The cause is not established. The model treats the raft as flat on the undisturbed surface, so it leaves out the waves
-that the surge motion of a raft with draft and sloped menisci would radiate. The drag law is laminar flat-plate friction, used
-far outside its range of validity. The plate is uniform, and its default rigidity `D = 1e3` is effectively rigid rather than
-a measured value. A disc of 5 cm diameter gives 2.1 cm/s, but it is not the shape of the device. The second-order
-contact-line ring load is not included.
+The model does not reproduce this device: it is more than three times too fast, its waves decay too slowly, and it has almost
+no front wave. The model treats the raft as flat on the undisturbed surface, so it leaves out the waves that the surge of a raft
+sitting below the surface would radiate; a study of that effect explains part of the front wave and little of the speed. Friction
+is the steady laminar flat-plate law at the mean speed. The surge oscillation does not rectify it, but the law ignores the finite
+depth under the raft and the menisci. The plate is uniform, and its default rigidity `D = 1e3` is effectively rigid rather than a
+measured value. A disc of 5 cm diameter gives 3.3 cm/s and is not the shape of the device. The second-order contact-line ring
+load is not included.
 
 ## Tests
 
