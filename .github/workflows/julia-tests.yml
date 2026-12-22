@@ -20,6 +20,17 @@ jobs:
     name: test (${{ matrix.group }})
     steps:
       - uses: actions/checkout@v4
+        with:
+          # the tests do not read the figures or the MATLAB data (about 800 MB)
+          sparse-checkout: |
+            .github
+            Julia/src
+            Julia/test
+            Julia/scripts
+            Julia/experiments
+            Julia/output/csv
+            Julia/output/jld2
+            MATLAB/src
 
       - uses: julia-actions/setup-julia@v2
         with:
