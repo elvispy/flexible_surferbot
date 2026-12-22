@@ -1,5 +1,5 @@
 # Raft3D against the SurferBot literature: speed (T3D-14), motor position (T3D-16), printed stiffness (T3D-19).
-using Test
+using Test, LinearAlgebra
 using Surferbot
 include("raft3d/thresholds.jl"); include("raft3d/reference.jl"); include("raft3d/helpers.jl")
 const R3 = Surferbot.Raft3D
@@ -22,4 +22,33 @@ end
     Uflex = R3.speed(design(D = D_of_kappa(SURFERBOT.kappa_printed)))[1]
     Urigid = R3.speed(design(D = 1e3))[1]
     @test isapprox(Uflex, Urigid; rtol = 0.05)      # disc with the strip-defined D: 2.7 % apart, so the strip-based 2 % does not carry over
+end
+
+# SurferBot footprint (5 cm x 3 cm) as an ellipse, against Rhee et al. 2022: vertical motion of the two edges and speed.
+@testset "T3D-15 edge motion of the SurferBot footprint" begin
+    mu = (SURFERBOT.mass - SURFERBOT.m_M) / (pi * 0.025 * 0.015)
+    p = R3.Params(; SURFERBOT_DISC_KW..., b = 0.015, mu = mu)
+    U0, s = R3.speed(p)
+    pm = R3.plate_modes(p; n = R3._sizes(p).nplate)
+    peak_to_peak(x) = 2 * abs(dot(R3.eval_modes(p, pm, x, 0.0)[1], s.a))
+    @test isapprox(peak_to_peak(-p.a), 125e-6; rtol = TOL.amp_rel_rhee)     # rear edge, motor side
+    @test isapprox(peak_to_peak(p.a), 25e-6; rtol = TOL.amp_rel_rhee)       # front edge
+    # Known failure: with the real footprint the speed is about 5.3 cm/s against 1.8 +- 0.3 measured.
+    @test_broken 0.018 / TOL.speed_factor <= U0 <= 0.018 * TOL.speed_factor
+end
+
+# T3D-18, plate alone: a rigid disc carrying the motor mass, water removed, against rigid-body dynamics.
+@testset "T3D-18 rigid disc in vacuum" begin
+    p = R3.Params(; SURFERBOT_DISC_KW..., D = 1e6, rho = 1e-6, sigma = 1e-10, tangential_load = false)
+    s = R3.solve(p)
+    pm = R3.plate_modes(p; n = R3._sizes(p).nplate)
+    disc = p.mu * pi * p.a^2
+    m = disc + p.m_p
+    xc = p.m_p * p.x_m / m
+    I = disc * p.a^2 / 4 + disc * xc^2 + p.m_p * (p.x_m - xc)^2
+    f = p.m_p * p.omega^2 * p.r_e
+    for x in (-p.a, 0.0, p.a)
+        exact = -f / p.omega^2 * (1 / m + (x - xc) * (p.x_m - xc) / I)
+        @test isapprox(dot(R3.eval_modes(p, pm, x, 0.0)[1], s.a), exact; rtol = TOL.analytic_modes)
+    end
 end

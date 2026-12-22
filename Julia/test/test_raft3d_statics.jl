@@ -23,7 +23,9 @@ end
     @test isapprox(f[1], BESSEL_ROOTS_NU03.m2n0; rtol = TOL.plate_bessel)
     @test isapprox(f[2], BESSEL_ROOTS_NU03.m0n1; rtol = TOL.plate_bessel)
     g33 = R3.plate_frequencies(1.0, 1.0, 0.33; n = 12)
-    @test isapprox(g33[1], LEISSA_NU033.m2n0; rtol = TOL.plate_leissa)      # secondary: published value, to be confirmed against Leissa's table
+    @test isapprox(g33[1], free_disc_root(2, 0.33, 1.8, 2.8); rtol = TOL.plate_bessel)
+    @test isapprox(g33[2], free_disc_root(0, 0.33, 2.5, 3.5); rtol = TOL.plate_bessel)
+    @test isapprox(free_disc_root(2, 0.3, 1.8, 2.8), BESSEL_ROOTS_NU03.m2n0; rtol = TOL.plate_bessel)
     for ratio in (1.0, 1.5, 2.0, 3.0)                                      # frequencies do not increase with the basis degree
         lo = R3.plate_frequencies(1.0, ratio, 0.3; n = 8); hi = R3.plate_frequencies(1.0, ratio, 0.3; n = 12)
         @test all(hi[1:3] .<= lo[1:3] .+ 1e-9)

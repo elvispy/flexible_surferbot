@@ -17,8 +17,24 @@ end
 
 "Roots lambda^2 a^2 of the free-edge circular plate characteristic equation (T3D-3, nu_p = 0.3): (m=2,n=0) and (m=0,n=1)."
 const BESSEL_ROOTS_NU03 = (m2n0 = 5.35833, m0n1 = 9.00314)
-# Secondary literature values for nu = 0.33 (Leissa 1969, free circular plate): to be confirmed against the table before relying on them.
-const LEISSA_NU033 = (m2n0 = 5.253, m0n1 = 9.084)
+"Root lambda^2 of the free-edge circular plate equation with m nodal diameters, lambda bracketed by (lo, hi)."
+function free_disc_root(m, nu, lo, hi)
+    dJ(x) = (besselj(m - 1, x) - besselj(m + 1, x)) / 2
+    dI(x) = (besseli(m - 1, x) + besseli(m + 1, x)) / 2
+    function f(x)
+        J, I, J1, I1 = besselj(m, x), besseli(m, x), dJ(x), dI(x)
+        moment_J = x^2 * J + (1 - nu) * (x * J1 - m^2 * J); moment_I = x^2 * I - (1 - nu) * (x * I1 - m^2 * I)
+        shear_J = x^3 * J1 + (1 - nu) * m^2 * (x * J1 - J); shear_I = x^3 * I1 - (1 - nu) * m^2 * (x * I1 - I)
+        return moment_J * shear_I - shear_J * moment_I
+    end
+    f(lo) * f(hi) < 0 || error("no root bracketed")
+    for _ in 1:100
+        mid = (lo + hi) / 2
+        f(lo) * f(mid) <= 0 ? (hi = mid) : (lo = mid)
+    end
+    return lo^2
+end
+
 
 "Radiated power of a uniform pressure p0 on a disc in the nu -> 0+ limit, from the analytic limit of the power form (T3D-5): W = omega q* |phat(q*)|^2 / (4 rho |Lambda'(q*)|)  [pi delta(Re Lambda) from the Lorentzian Im Lambda/|Lambda|^2]."
 function kochin_power_uniform_disc(p0, a, omega, H, rho, g, sigma; qmax = 1e5)
