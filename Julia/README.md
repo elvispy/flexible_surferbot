@@ -109,20 +109,26 @@ Compared with the SurferBot measurements of Rhee et al. (2022), using an ellipse
 | rear edge, peak to peak | 90 um | about 125 um |
 | front edge, peak to peak | 23 um | about 25 um |
 | speed | 6.2 cm/s | 1.8 +- 0.3 cm/s |
-
 | rear wave decay | 0.26 per cm | 0.41 +- 0.04 per cm |
 | wave 1 cm ahead of the front edge | about 10 um | about 100 um |
 
-The model does not reproduce this device: it is more than three times too fast, its waves decay too slowly, and it has almost
-no front wave. The model treats the raft as flat on the undisturbed surface, so it leaves out the waves that the surge of a raft
-sitting below the surface would radiate; a study of that effect explains part of the front wave and little of the speed. Friction
-is the steady laminar flat-plate law at the mean speed. The surge oscillation does not rectify it, but the law ignores the finite
-depth under the raft and the menisci. The speed gap is a force-budget gap. At the measured 1.8 cm/s the wave thrust is 78 uN in the model and 83 +- 20 uN from
-Rhee et al.'s plane-wave formula and fitted amplitudes, while laminar resistance is about 10 uN, and about 30 uN at most if the
-flow in the 3.6 mm under the raft is confined with no net flux. Either a resisting force is missing or the net thrust is well
-below the wave estimate. The plate is uniform, and its default rigidity `D = 1e3` is effectively rigid rather than a
-measured value. A disc of 5 cm diameter gives 3.3 cm/s and is not the shape of the device. The second-order contact-line ring
-load is not included.
+**The model does not reproduce this device.** It is more than three times too fast, its waves decay too slowly, and it has
+almost no front wave. Treat its predictions for the SurferBot as qualitative.
+
+**Speed: an open limit.** At the measured 1.8 cm/s the wave thrust is 78 uN in the model and 83 +- 20 uN from Rhee et al.'s
+plane-wave formula and fitted amplitudes. Laminar resistance is about 10 uN, and about 30 uN at most if the flow in the 3.6 mm
+under the raft is confined with no net flux. Either a resisting force is missing or the net thrust is well below the wave
+estimate. Towing the unpowered raft and holding the powered one would separate the two; no such measurements are available.
+
+Other limits:
+
+- The raft lies flat on the undisturbed surface, so the waves that the surge of a sunken raft radiates are left out. A study of
+  that effect explains part of the front wave and little of the speed.
+- Friction is the steady laminar flat-plate law at the mean speed, which ignores the finite depth and the menisci.
+- The plate is uniform, and the default rigidity `D = 1e3` is effectively rigid rather than a measured value.
+- The default motor height `h_m = 0` is not a measured value, and the front-edge amplitude depends on it: it doubles at 4 mm.
+- The second-order contact-line ring load is not included.
+- A disc of 5 cm diameter gives 3.3 cm/s, and it is not the shape of the device.
 
 ## Tests
 
