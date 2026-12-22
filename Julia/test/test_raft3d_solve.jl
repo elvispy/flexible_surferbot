@@ -45,5 +45,6 @@ end
     Fn2 = -0.5 * p.m_p * p.omega^2 * real(dw * conj(s_t))
     chi2 = 0.5 * p.m_p * (p.h_m * p.omega^2 - p.g) * real(s_n * conj(dw))
     theta2 = (Fn2 * p.x_m - chi2) / R3.static_stiffness(p).pitch
-    @test isapprox(s.W2, -p.g * (p.mu * pi * p.a * p.b + p.m_p) * theta2; rtol = 2e-2)
+    # motor and weight loads only; the field sources are tested in test_raft3d_sources.jl
+    @test isapprox(R3.mean_tilt_force(p, s; sources = false), -p.g * (p.mu * pi * p.a * p.b + p.m_p) * theta2; rtol = 2e-2)
 end
