@@ -42,6 +42,12 @@ jobs:
           include-matrix: "false"
           cache-registries: "true"
 
+      - name: Why are cached files rejected
+        run: |
+          julia -e 'println("CPU ", Sys.CPU_NAME, "  Julia ", VERSION, "  target ", ENV["JULIA_CPU_TARGET"])'
+          lscpu | grep -E "Model name"
+          JULIA_PKG_PRECOMPILE_AUTO=0 JULIA_DEBUG=loading julia --check-bounds=yes --project=Julia -e 'using Pkg; Pkg.instantiate(); using JSON, Plots' 2>&1 | grep -E "Rejecting|Ignoring|stale|mismatch" | sort | uniq -c | sort -rn | head -60
+
       - uses: julia-actions/julia-buildpkg@v1
         with:
           project: Julia
