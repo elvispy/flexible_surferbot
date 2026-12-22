@@ -39,8 +39,10 @@ jobs:
       - uses: julia-actions/cache@v2
         with:
           cache-name: julia-cache
-          include-matrix: "false"
           cache-registries: "true"
+
+      # recorded because a cache that only fits some runner CPUs shows up as random recompiles
+      - run: julia -e 'println(Sys.CPU_NAME)'
 
       - uses: julia-actions/julia-buildpkg@v1
         with:
