@@ -117,7 +117,10 @@ The model does not reproduce this device: it is more than three times too fast, 
 no front wave. The model treats the raft as flat on the undisturbed surface, so it leaves out the waves that the surge of a raft
 sitting below the surface would radiate; a study of that effect explains part of the front wave and little of the speed. Friction
 is the steady laminar flat-plate law at the mean speed. The surge oscillation does not rectify it, but the law ignores the finite
-depth under the raft and the menisci. The plate is uniform, and its default rigidity `D = 1e3` is effectively rigid rather than a
+depth under the raft and the menisci. The speed gap is a force-budget gap. At the measured 1.8 cm/s the wave thrust is 78 uN in the model and 83 +- 20 uN from
+Rhee et al.'s plane-wave formula and fitted amplitudes, while laminar resistance is about 10 uN, and about 30 uN at most if the
+flow in the 3.6 mm under the raft is confined with no net flux. Either a resisting force is missing or the net thrust is well
+below the wave estimate. The plate is uniform, and its default rigidity `D = 1e3` is effectively rigid rather than a
 measured value. A disc of 5 cm diameter gives 3.3 cm/s and is not the shape of the device. The second-order contact-line ring
 load is not included.
 
