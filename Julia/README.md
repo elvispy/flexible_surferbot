@@ -110,11 +110,15 @@ Compared with the SurferBot measurements of Rhee et al. (2022), using an ellipse
 | front edge, peak to peak | 23 um | about 25 um |
 | speed | 5.3 cm/s | 1.8 +- 0.3 cm/s |
 
-The speed is three times the measured one. At the measured speed the model's thrust (71 uN) and rear-wave decay rate
-(0.39 per cm) agree with their estimates (83 uN, 0.41 per cm), while the laminar flat-plate friction law gives only 20 uN of drag.
-The drag closure is therefore the weak part; a friction factor `alpha_f` of 3.4 reproduces the speed, and it is left at 1 rather
-than fitted. The front wave is also much weaker in the model (10 um) than in their fit (138 um), unexplained. A disc of 5 cm diameter gives 2.1 cm/s, but it is not the
-shape of the device. The second-order contact-line ring load is not included; a test bounds its effect below 0.1 % of the mean tilt force.
+| rear wave decay | 0.26 per cm | 0.41 +- 0.04 per cm |
+| wave 1 cm ahead of the front edge | about 10 um | about 100 um |
+
+The model does not reproduce this device: it is three times too fast, its waves decay too slowly, and it has almost no front
+wave. The cause is not established. The model treats the raft as flat on the undisturbed surface, so it leaves out the waves
+that the surge motion of a raft with draft and sloped menisci would radiate. The drag law is laminar flat-plate friction, used
+far outside its range of validity. The plate is uniform, and its default rigidity `D = 1e3` is effectively rigid rather than
+a measured value. A disc of 5 cm diameter gives 2.1 cm/s, but it is not the shape of the device. The second-order
+contact-line ring load is not included.
 
 ## Tests
 

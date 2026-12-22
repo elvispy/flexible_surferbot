@@ -91,9 +91,10 @@ end
 
 # --- radial quadrature along a ray -------------------------------------------------------------------------------------------
 const _GL = QuadGK.gauss(Float64, 16)
+const _GL8 = QuadGK.gauss(Float64, 8)      # field inversions: panels are short against the oscillation of J_m
 
-function _add_panel!(qs, ws, lo, hi)
-    xs, wx = _GL
+function _add_panel!(qs, ws, lo, hi, rule = _GL)
+    xs, wx = rule
     h = (hi - lo) / 2
     for (x, w) in zip(xs, wx)
         push!(qs, lo + h * (x + 1)); push!(ws, w * h)

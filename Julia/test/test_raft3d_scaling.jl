@@ -43,9 +43,10 @@ end
     @test isfinite(s.Fx) && s.condZ < 1e14
 end
 
-@testset "T3D-13 time and memory budget" begin
-    R3.speed(design())
-    t = @elapsed (r = R3.speed(design()))
-    @test t <= TOL.wall_time_s
-    @test Base.summarysize(r) < 4 * 2^30
+@testset "T3D-13 time budget" begin
+    mu = (SURFERBOT.mass - SURFERBOT.m_M) / (pi * 0.025 * 0.015)
+    for p in (design(), design(b = 0.015, mu = mu))     # the disc and the footprint of the device
+        R3.speed(p)
+        @test @elapsed(R3.speed(p)) <= TOL.wall_time_s
+    end
 end

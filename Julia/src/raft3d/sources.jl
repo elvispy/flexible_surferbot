@@ -6,18 +6,19 @@
 # plus the surge term and is integrated by parts, which keeps its edge singularity integrable.
 
 """
-Wavenumber nodes for the inverse transforms. The damped wave poles are a fraction of a rad/m wide and move with the angle
-through the Doppler shift, so the band `poles = (lo, hi)` gets 1 rad/m panels; 15 rad/m up to the capillary scale, then `coarse`.
+Wavenumber nodes for the inverse transforms, 8-point Gauss panels. The wave poles move with the angle through the Doppler
+shift and lie about 10 rad/m off the real axis at 80 Hz (Im Lambda / (d Re Lambda / dq)), so the band `poles = (lo, hi)`
+gets 8 rad/m panels; 15 rad/m up to the capillary scale, then `coarse`.
 """
 function _q_nodes(poles, qmax, coarse)
     qs = Float64[]; ws = Float64[]
     lo = 0.0
     while lo < qmax - 1e-9
         inband = poles[1] <= lo < poles[2]
-        step = inband ? 1.0 : (lo < max(2 * poles[2], 600.0) ? 15.0 : coarse)
+        step = inband ? 8.0 : (lo < max(2 * poles[2], 600.0) ? 15.0 : coarse)
         hi = min(lo + step, qmax)
         !inband && lo < poles[1] && (hi = min(hi, poles[1]))
-        _add_panel!(qs, ws, lo, hi)
+        _add_panel!(qs, ws, lo, hi, _GL8)
         lo = hi
     end
     return qs, ws
@@ -28,7 +29,7 @@ Fields f(x, y) = int fhat(q, phi) e^{ik.x} d^2k / (2 pi)^2 at the points `(x, y)
 `spec!(vals, q, phi, phat)` fills the field transforms at one wavenumber from the transforms `phat` of the pressure basis;
 `odd[f]` marks the fields odd in y. The angular dependence is expanded in harmonics 0..mmax and inverted by Hankel transforms.
 """
-function _fields(p::Params, B::PBasis, spec!, odd, x, y; poles, qmax, coarse, nphi = 24, mmax = 16)
+function _fields(p::Params, B::PBasis, spec!, odd, x, y; poles, qmax, coarse, mmax = 16, nphi = 3mmax ÷ 2)
     qs, ws = _q_nodes(poles, qmax, coarse)
     nf = length(odd); nq = length(qs)
     E = zeros(ComplexF64, mmax + 1, nq, nf)
@@ -51,39 +52,44 @@ function _fields(p::Params, B::PBasis, spec!, odd, x, y; poles, qmax, coarse, np
     return _invert(E, qs, ws, odd, x, y)
 end
 
-"""Radial sums i^m int e_m(q) J_m(q r) q dq / (2 pi) for every harmonic and field."""
-function _radial(E::Array{ComplexF64,3}, qs, ws, r, Jm)
+"""
+Inverse Hankel transforms of the angular harmonics `E[m, q, field]` at the points. The radial sums are shared by equal radii
+and done as matrix products, `block` radii at a time.
+"""
+function _invert(E::Array{ComplexF64,3}, qs, ws, odd, x, y; block = 32)
     nm, nq, nf = size(E)
-    V = zeros(ComplexF64, nm, nf)
-    @inbounds for i in 1:nq
-        _bessel_table!(Jm, nm - 1, qs[i] * r)
-        scale = qs[i] * ws[i] / (2pi)
-        for f in 1:nf, m in 1:nm
-            V[m, f] += Jm[m] * scale * E[m, i, f]
+    r = hypot.(x, y)
+    radii = unique(round.(r; sigdigits = 12))
+    index = Dict(v => k for (k, v) in enumerate(radii))
+    # G[q, field, m] = i^m E q w / (2 pi), split into real and imaginary parts
+    G = [im^(m - 1) * E[m, i, f] * qs[i] * ws[i] / (2pi) for i in 1:nq, f in 1:nf, m in 1:nm]
+    Gr, Gi = real.(G), imag.(G)
+    V = zeros(ComplexF64, length(radii), nf, nm)
+    J = zeros(block, nq, nm); Jm = zeros(nm)
+    Vr = zeros(block, nf); Vi = zeros(block, nf)
+    for first_ in 1:block:length(radii)
+        ks = first_:min(first_ + block - 1, length(radii))
+        for (row, k) in enumerate(ks), i in 1:nq
+            _bessel_table!(Jm, nm - 1, qs[i] * radii[k])
+            @inbounds for m in 1:nm
+                J[row, i, m] = Jm[m]
+            end
+        end
+        n = length(ks)
+        for m in 1:nm
+            Jv = view(J, 1:n, :, m)
+            mul!(view(Vr, 1:n, :), Jv, view(Gr, :, :, m))
+            mul!(view(Vi, 1:n, :), Jv, view(Gi, :, :, m))
+            @views V[ks, :, m] .= complex.(Vr[1:n, :], Vi[1:n, :])
         end
     end
-    for f in 1:nf, m in 1:nm
-        V[m, f] *= im^(m - 1)
-    end
-    return V
-end
-
-"""Inverse Hankel transforms of the angular harmonics `E[m, q, field]` at the points; radial sums are shared by equal radii."""
-function _invert(E::Array{ComplexF64,3}, qs, ws, odd, x, y)
-    nm, nq, nf = size(E)
-    mmax = nm - 1
     out = zeros(ComplexF64, length(x), nf)
-    cache = Dict{Float64,Matrix{ComplexF64}}()
-    Jm = zeros(nm)
     for k in eachindex(x)
-        r = hypot(x[k], y[k]); th = atan(y[k], x[k])
-        key = round(r; sigdigits = 12)
-        haskey(cache, key) || (cache[key] = _radial(E, qs, ws, r, Jm))
-        V = cache[key]
-        for m in 0:mmax
-            s_, c_ = sincos(m * th)
+        row = index[round(r[k]; sigdigits = 12)]; th = atan(y[k], x[k])
+        for m in 1:nm
+            s_, c_ = sincos((m - 1) * th)
             for f in 1:nf
-                out[k, f] += V[m+1, f] * (odd[f] ? s_ : c_)
+                out[k, f] += V[row, f, m] * (odd[f] ? s_ : c_)
             end
         end
     end
@@ -106,7 +112,7 @@ function _source_grid(p::Params; nr = 24, nt = 16)
 end
 
 """First-order surface and velocity fields at z = 0 for the load `s.c`: columns eta, d eta/dx, phi_x, phi_y, phi_z, D phi_z."""
-function first_order_fields(p::Params, B::PBasis, s, x, y, rmax)
+function first_order_fields(p::Params, B::PBasis, s, x, y, rmax; mmax = nothing)
     function spec!(v, q, phi, row)
         N = q * tanh(q * p.H); kx = q * cos(phi); ky = q * sin(phi)
         Om = s.omega - s.U * kx; K = im * Om + 2 * p.nu * q^2
@@ -118,7 +124,9 @@ function first_order_fields(p::Params, B::PBasis, s, x, y, rmax)
     roots = vcat(real_roots(p, 0.0, s.omega, s.U), real_roots(p, pi, s.omega, s.U))
     poles = isempty(roots) ? (0.0, 0.0) : (max(minimum(roots) - 10, 0.0), maximum(roots) + 10)
     odd = (false, false, false, true, false, false)
-    return _fields(p, B, spec!, odd, x, y; poles = poles, qmax = 400 / min(p.a, p.b), coarse = pi / rmax)
+    # waves radiated by a source of size a have angular harmonics up to about k a
+    mmax === nothing && (mmax = isempty(roots) ? 16 : max(16, ceil(Int, maximum(roots) * max(p.a, p.b))))
+    return _fields(p, B, spec!, odd, x, y; poles = poles, qmax = 400 / min(p.a, p.b), coarse = 2pi / rmax, mmax = mmax)
 end
 
 """Adjoint fields of the pressure-basis vector `lambda` at speed U: columns eta_adj, h, dh/dx, dh/dy (all real)."""
@@ -130,7 +138,7 @@ function adjoint_fields(p::Params, B::PBasis, lambda, U, x, y, rmax)
         v[1] = eta; v[2] = h; v[3] = im * kx * h; v[4] = im * ky * h
     end
     odd = (false, false, false, true)
-    return real.(_fields(p, B, spec!, odd, x, y; poles = (0.0, 0.0), qmax = 400 / min(p.a, p.b), coarse = pi / rmax))
+    return real.(_fields(p, B, spec!, odd, x, y; poles = (0.0, 0.0), qmax = 400 / min(p.a, p.b), coarse = 2pi / rmax))
 end
 
 """int (eta_adj Q + h K2) dA for the first-order solution `s` and the adjoint load `lambda`."""
