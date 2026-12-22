@@ -70,7 +70,7 @@ end
 _ray_coeffs(B::PBasis, beta) = ComplexF64[(-im)^B.m[j] * cos(B.m[j] * beta) for j in 1:length(B)]
 
 function _fill!(out, B::PBasis, a, b, kappa, cb, Jt)
-    nmax = maximum(max.(B.n .+ 1, B.m))
+    nmax = maximum(j -> max(B.n[j] + 1, B.m[j]), 1:length(B))      # no temporary array: this runs at every wavenumber
     _bessel_table!(Jt, nmax, kappa)
     for j in 1:length(B)
         if B.kind[j] === :smooth
