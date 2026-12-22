@@ -10,6 +10,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # One CPU target on every runner, so the cached precompiled code is reused.
+      JULIA_CPU_TARGET: haswell
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [core, raft3d, optim, moving, balance]
+    name: test (${{ matrix.group }})
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +28,7 @@ jobs:
       - uses: julia-actions/cache@v2
         with:
           cache-name: julia-cache
+          include-matrix: "false"
           cache-registries: "true"
 
       - uses: julia-actions/julia-buildpkg@v1
@@ -27,5 +36,8 @@ jobs:
           project: Julia
 
       - uses: julia-actions/julia-runtest@v1
+        env:
+          TEST_GROUP: ${{ matrix.group }}
         with:
           project: Julia
+          coverage: false

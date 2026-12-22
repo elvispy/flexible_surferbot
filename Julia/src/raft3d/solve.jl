@@ -12,11 +12,14 @@ struct Solution
     P_plate_loss::Float64        # Kelvin-Voigt dissipation in the plate
     U1::ComplexF64               # first-order surge amplitude
     S_surge::ComplexF64          # surge forcing f_t - g ell.a
+    W2::Float64                  # mean tilt force of the weight (see `mean_tilt_force`)
     heave_amp::Float64           # |w| at the motor
     condZ::Float64
     omega::Float64
     U::Float64
 end
+
+_gl(n) = QuadGK.gauss(Float64, n)
 
 """Basis sizes (harmonics, radial orders, plate degree) for a given `p.basis`."""
 function _sizes(p::Params)
@@ -50,7 +53,7 @@ function solve(p::Params; U::Real = 0.0)
     if p.load === :uniform_pressure
         Bu = PBasis([:smooth], [0], [0])
         q = quadratic_forms(p, Bu, [ComplexF64(p.p0)]; U = U, nphi = sz.nphi)
-        return Solution(ComplexF64[], ComplexF64[], ComplexF64[], q.F, q.J, q.W, NaN, 0.0, 0.0im, 0.0im, NaN, NaN, p.omega, U)
+        return Solution(ComplexF64[], ComplexF64[], ComplexF64[], q.F, q.J, q.W, NaN, 0.0, 0.0im, 0.0im, 0.0, NaN, NaN, p.omega, U)
     end
     pm = plate_modes(p; n = sz.nplate)
     Bm = coupling_matrix(p, PB, pm)
@@ -71,7 +74,9 @@ function solve(p::Params; U::Real = 0.0)
     S_surge = f_t - p.g * dot(ell, a)
     U1 = S_surge / (im * p.omega * m_tot + dD)
     heave = abs(dot(psi_m, a))
-    return Solution(a, c, F_m, q.F, q.J, q.W, P_motor, P_loss, U1, S_surge, heave, cond(Z), p.omega, U)
+    sol0 = Solution(a, c, F_m, q.F, q.J, q.W, P_motor, P_loss, U1, S_surge, 0.0, heave, cond(Z), p.omega, U)
+    W2 = mean_tilt_force(p, sol0)
+    return Solution((f == :W2 ? W2 : getfield(sol0, f) for f in fieldnames(Solution))...)
 end
 
 """Water coupling matrix Z at mean speed U for the default pressure basis (used by reciprocity tests)."""
@@ -98,6 +103,50 @@ function steady_wave_resistance(p::Params, U::Real)
     c_s = -(Z0 \ (Bm * a_s))
     q = quadratic_forms(p, PB, c_s; omega = 0.0, U = U, nphi = sz.nphi)
     return 2 * q.F
+end
+
+const _Z0_CACHE = Dict{Any,Matrix{ComplexF64}}()
+
+"""
+Mean tilt term W2 of the surge balance: -g mu int dw2/dx dA - m_p g dw2/dx(x_m), with w2 the mean plate deflection under the mean loads
+that follow from the first-order solution `s`: the motor's mean normal load and couple, and the weight on the tilted plate,
+-(1/4) mu g |grad w|^2 per unit area. The mean water response is the static one (omega = 0, U = 0). The field sources Q, K2 and the
+contact-line ring load of the mean problem are not included.
+"""
+function mean_tilt_force(p::Params, s::Solution)
+    p.load === :uniform_pressure && return 0.0
+    sz = _sizes(p)
+    PB = pressure_basis(sz.M, sz.nrad)
+    pm = plate_modes(p; n = sz.nplate)
+    Bm = coupling_matrix(p, PB, pm)
+    key = (p.a, p.b, p.H, p.rho, p.nu, p.sigma, p.g, sz.M, sz.nrad, sz.nphi)
+    Z0 = get!(_Z0_CACHE, key) do
+        water_block(p, PB; omega = 0.0, U = 0.0, nphi = sz.nphi)
+    end
+    nw = length(s.a)
+    psi_m, dpsi_m = eval_modes(p, pm, p.x_m, 0.0)
+    dw_m = dot(dpsi_m, s.a)
+    s_n = p.r_e * p.m_p_scale; s_t = -im * p.r_e * p.m_p_scale
+    Fn2 = -0.5 * p.m_p * p.omega^2 * real(dw_m * conj(s_t))
+    chi2 = 0.5 * p.m_p * (p.h_m * p.omega^2 - p.g) * real(s_n * conj(dw_m))
+    F2 = Fn2 .* psi_m .- chi2 .* dpsi_m
+    # weight on the tilted plate: load density -(1/4) mu g |grad w|^2, integrated over the ellipse with polar Gauss-Legendre
+    xg, wg = _gl(24)
+    nth = 32
+    for it in 1:nth
+        th = 2pi * (it - 0.5) / nth
+        for (rho_, w_) in zip((xg .+ 1) ./ 2, wg ./ 2)
+            x, y = p.a * rho_ * cos(th), p.b * rho_ * sin(th)
+            psi, dpsi = eval_modes(p, pm, x, y)
+            dyp = eval_dy(p, pm, x, y)
+            gw2 = abs2(dot(dpsi, s.a)) + abs2(dot(dyp, s.a))
+            F2 .+= -0.25 * p.mu * p.g * gw2 .* psi .* (p.a * p.b * rho_ * w_ * 2pi / nth)
+        end
+    end
+    S0 = (p.D / p.a^2) * pm.Kt + transpose(Bm) * (Z0 \ Bm)
+    a2 = real.(S0 \ F2)
+    ell = p.mu * mean_slope_integrals(p, pm) + p.m_p * dpsi_m
+    return -p.g * dot(ell, a2)
 end
 
 """Cycle-averaged friction of a raft whose speed is U0 + A cos(theta): the exact average of the quasi-steady law."""
@@ -131,7 +180,7 @@ function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 2)
     us = [Umax * (1 - cos(pi * (2k - 1) / (2nodes))) / 2 for k in 1:nodes]
     sols = [solve(p; U = u) for u in us]
     Fs_mid = steady_wave_resistance(p, us[end ÷ 2 + 1]); Fs = U -> Fs_mid * U / us[end ÷ 2 + 1]     # F_s is close to linear in U and vanishes at rest
-    Fx = _interp(us, [s.Fx for s in sols])
+    Fx = _interp(us, [s.Fx + s.W2 for s in sols])
     Sr = _interp(us, [real(s.S_surge) for s in sols]); Si = _interp(us, [imag(s.S_surge) for s in sols])
     m_tot = p.mu * pi * p.a * p.b + p.m_p
     balance(U) = begin
@@ -150,7 +199,7 @@ function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 2)
     U0 = (lo + hi) / 2
     # polish with exact solves: Newton steps using the slope of the interpolated balance
     s = solve(p; U = U0)
-    exact(U, s) = s.Fx + steady_wave_resistance(p, U) - mean_friction(p, U, abs(s.U1))
+    exact(U, s) = s.Fx + s.W2 + steady_wave_resistance(p, U) - mean_friction(p, U, abs(s.U1))
     for _ in 1:5
         r = exact(U0, s)
         h = 1e-4 * U0

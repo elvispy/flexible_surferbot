@@ -97,3 +97,10 @@ function area_integrals(p::Params, pm::PlateModes)
     v = [_disc_moment(i, j, Float64) * p.a * p.b for (i, j) in pm.idx]
     return transpose(pm.T) * v
 end
+
+"""Values of the y-derivative d psi_k / dy of the orthonormal plate basis."""
+function eval_dy(p::Params, pm::PlateModes, x, y)
+    X, Y = x / p.a, y / p.b
+    dmono = [j == 0 ? 0.0 : j * X^i * Y^(j - 1) / p.b for (i, j) in pm.idx]
+    return transpose(pm.T) * dmono
+end
