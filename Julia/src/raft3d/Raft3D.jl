@@ -47,5 +47,6 @@ include("statics.jl")
 include("plate.jl")
 include("water.jl")
 include("solve.jl")
+include("sources.jl")
 
 end # module

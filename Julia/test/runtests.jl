@@ -28,6 +28,7 @@ end
 run_group("raft3d") && begin
     include("test_raft3d_statics.jl")
     include("test_raft3d_solve.jl")
+    include("test_raft3d_sources.jl")
     include("test_raft3d_scaling.jl")
     include("test_raft3d_data.jl")
     include("test_raft3d_planform.jl")

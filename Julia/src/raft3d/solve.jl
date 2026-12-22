@@ -109,11 +109,12 @@ const _Z0_CACHE = Dict{Any,Matrix{ComplexF64}}()
 
 """
 Mean tilt term W2 of the surge balance: -g mu int dw2/dx dA - m_p g dw2/dx(x_m), with w2 the mean plate deflection under the mean loads
-that follow from the first-order solution `s`: the motor's mean normal load and couple, and the weight on the tilted plate,
--(1/4) mu g |grad w|^2 per unit area. The mean water response is the static one (omega = 0, U = 0). The field sources Q, K2 and the
-contact-line ring load of the mean problem are not included.
+that follow from the first-order solution `s`: the motor's mean normal load and couple, the weight on the tilted plate,
+-(1/4) mu g |grad w|^2 per unit area, and, if `sources`, the field sources Q and K2 of the mean surface conditions. The mean water
+response is the static one. The second-order contact-line ring load, rho U pi b_c per unit edge length, is of order 1e-10 N at
+design values (thrust: 1e-5 N) and is left out.
 """
-function mean_tilt_force(p::Params, s::Solution)
+function mean_tilt_force(p::Params, s; sources::Bool = true)
     p.load === :uniform_pressure && return 0.0
     sz = _sizes(p)
     PB = pressure_basis(sz.M, sz.nrad)
@@ -146,7 +147,10 @@ function mean_tilt_force(p::Params, s::Solution)
     S0 = (p.D / p.a^2) * pm.Kt + transpose(Bm) * (Z0 \ Bm)
     a2 = real.(S0 \ F2)
     ell = p.mu * mean_slope_integrals(p, pm) + p.m_p * dpsi_m
-    return -p.g * dot(ell, a2)
+    W2 = -p.g * dot(ell, a2)
+    sources || return W2
+    lambda = transpose(Z0) \ (Bm * (transpose(S0) \ ell))
+    return W2 + p.g * source_integral(p, PB, s, real.(lambda))
 end
 
 """Cycle-averaged friction of a raft whose speed is U0 + A cos(theta): the exact average of the quasi-steady law."""
@@ -173,7 +177,7 @@ function _interp(us, vs)
 end
 
 """
-Mean swimming speed: root U0 > 0 of  F_x(U0) + F_s(U0) - D_bar(U0, |U1|) = 0 (the mean-tilt term W_2 is not yet included), with F_x and the surge forcing interpolated on Chebyshev nodes in U.
+Mean swimming speed: root U0 > 0 of  F_x(U0) + F_s(U0) - D_bar(U0, |U1|) = 0 plus W_2(U0), with F_x and the surge forcing interpolated on Chebyshev nodes in U.
 Returns (U0, solution at U0).
 """
 function speed(p::Params; Umax::Real = 0.12, nodes::Integer = 2)

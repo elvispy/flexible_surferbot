@@ -31,16 +31,36 @@ function pressure_basis(M::Integer, nrad::Integer)
     return PBasis(kind, n, m)
 end
 
-"""J_0..J_nmax at x by upward recurrence (stable for x >= nmax) or direct evaluation (x < nmax)."""
+"""J_0..J_nmax at x >= 0: upward recurrence for x >= nmax, otherwise downward (Miller) recurrence, or the series for tiny x."""
 function _bessel_table!(Jt::Vector{Float64}, nmax::Integer, x::Float64)
     if x >= nmax
         Jt[1] = besselj0(x); nmax >= 1 && (Jt[2] = besselj1(x))
         for n in 1:nmax-1
             Jt[n+2] = 2n / x * Jt[n+1] - Jt[n]
         end
-    else
+    elseif x < 0.1
+        h = x / 2; lead = 1.0
         for n in 0:nmax
-            Jt[n+1] = besselj(n, x)
+            Jt[n+1] = lead * (1 - h^2 / (n + 1) * (1 - h^2 / (2 * (n + 2)) * (1 - h^2 / (3 * (n + 3)))))
+            lead *= h / (n + 1)
+        end
+    else
+        above, here, norm2 = 0.0, 1e-30, 0.0       # J_{n+1}, J_n up to a common factor; J0 + 2 sum J_{2k} = 1
+        for n in nmax+30:-1:1
+            n <= nmax && (Jt[n+1] = here)
+            iseven(n) && (norm2 += 2 * here)
+            above, here = here, 2n / x * here - above
+            if abs(here) > 1e100
+                above *= 1e-100; here *= 1e-100; norm2 *= 1e-100
+                for k in max(n + 1, 1):nmax+1
+                    Jt[k] *= 1e-100
+                end
+            end
+        end
+        Jt[1] = here
+        norm2 += here
+        for n in 0:nmax
+            Jt[n+1] /= norm2
         end
     end
     return Jt
